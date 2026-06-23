@@ -1,5 +1,14 @@
 # AGENTS.md
 
+Welcome! The system you are on is really really old!
+Everything running and installed is OLD, Git, Node, OpenSSL, Python2! and Python3.6!, everything!
+
+Things like git dont have parameters that you are used to using, you will need to flex-your-git knownledge and work around the bugs!
+
+PYTHON: Natively installed Python is version 2.x! If you want modern python you must use `uv` instead!
+USING UV: Just put `uv run` in place of python.  Old: python main.py,  New:  uv run main.py  Old: python -m http.server  New: uv run python -m http.server
+PIP: `uv pip` is the command to learn! eg. uv pip install foobar.pypi`
+
 Welcome, AI coding agents! This file is your canonical source of truth for repository guidelines, conventions, constraints, and scripts when operating in the **UltraDark** repository. Please follow these rules rigidly when reasoning about, exploring, or generating code safely within `src/` and `tests/`.
 
 ## 1. Scripts & Commands
