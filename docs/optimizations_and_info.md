@@ -15,10 +15,11 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
 - **Instant Shield (Anti-FOUC / Anti-FOUW)**:
   - **Synchronous at `document_start`**: `src/content/early.ts` calls `applyShield()` + `ensurePreInjectCss()` with **zero storage awaits** so first paint is never a white flash window
   - Shared helpers live in `src/content/instant-shield.ts` (`applyShield`, `removeShield`, `ensurePreInjectCss`, `removePreInjectCss`, `PRE_INJECT_CSS`; IDs `#udr-shield` / `#udr-preinject`)
-  - Shield CSS: invert + hue-rotate on `html`, media re-invert for images/videos; pre-inject sets dark `#1a1a1a` bg / `#e0e0e0` text (constant is source of truth; `pre-inject.css` mirrors)
+  - Shield CSS uses **`filter: brightness(10%)`** (not invert): light pages go dark for FOUC protection; already-dark pages stay dark — invert would flash them white when detection/passive is wrong
+  - Pre-inject sets dark `#1a1a1a` bg / `#e0e0e0` text (`PRE_INJECT_CSS` in `instant-shield.ts` is source of truth; `pre-inject.css` mirrors)
   - **Settings gate tear-down, not first paint**: after settings resolve, main pipeline (`index.ts`) removes shield+preinject if disabled / excluded / passive-native-dark; otherwise keeps protection until algorithm handoff
-  - `removeShield()` is a **hard remove** of the `#udr-shield` style node (not a `style.opacity` fade on a non-rendered `<style>` — that pattern does not animate page invert)
-  - Shield is brute-force CSS; replaced by sophisticated algorithms once ready; photon path also removes pre-inject before filter apply
+  - `removeShield()` is a **hard remove** of the `#udr-shield` style node (not a `style.opacity` fade on a non-rendered `<style>`)
+  - Shield is temporary dim only; replaced by real algorithms once ready; photon path also removes pre-inject before filter apply
 - **Shared CSS builder**: `src/content/style-template.ts` builds the injected CSS using brightness/contrast/etc.
 - **CSS Variable Hijacking**:
   - `processCSSVariables()` in `src/content/algorithms/chroma-semantic.ts` - Scans for CSS Custom Properties on :root and html

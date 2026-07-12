@@ -4,6 +4,17 @@ import { debugSync } from "../utils/logger";
 export const SHIELD_ID = "udr-shield";
 export const PREINJECT_ID = "udr-preinject";
 
+/**
+ * FOUC shield dims the page instead of inverting it.
+ *
+ * Why brightness, not invert:
+ * - Invert turns light pages dark (good) but turns native-dark pages bright
+ *   when skip/detection is wrong — a painful white flash.
+ * - brightness(10%) makes light pages dark *and* keeps already-dark pages dark.
+ * - Media re-invert is unnecessary (no invert chain).
+ */
+export const SHIELD_BRIGHTNESS_PERCENT = 10;
+
 export const PRE_INJECT_CSS = `
 html,
 body {
@@ -12,7 +23,7 @@ body {
 }`;
 
 /**
- * Instant invert shield to block white first-paint (FOUC).
+ * Instant dim shield to block white first-paint (FOUC).
  * Uses documentElement.prepend for earliest cascade participation.
  */
 export function applyShield(): boolean {
@@ -23,28 +34,28 @@ export function applyShield(): boolean {
 
   const shield = document.createElement("style");
   shield.id = SHIELD_ID;
-  // contain: style isolates shield styles; media re-invert avoids double-invert
+  // Dim everything; dark canvas underneath for any unfiltered paint.
+  // contain: style isolates shield styles from the rest of the cascade.
   shield.textContent = `
     html {
-      filter: invert(1) hue-rotate(180deg) !important;
-      background-color: white !important;
+      filter: brightness(${SHIELD_BRIGHTNESS_PERCENT}%) !important;
+      background-color: #0a0a0a !important;
       contain: style;
-    }
-    img, video, iframe {
-      filter: invert(1) hue-rotate(180deg) !important;
-      opacity: 0.8;
     }
   `;
   // Insert at document start for earliest paint
   document.documentElement.prepend(shield);
-  debugSync("[UltraDark][Shield] Instant Shield applied");
+  debugSync(
+    "[UltraDark][Shield] Instant dim shield applied (brightness",
+    SHIELD_BRIGHTNESS_PERCENT + "%)"
+  );
   return true;
 }
 
 /**
  * Hard-remove the shield style node immediately.
  * Do NOT fade opacity on a non-rendered <style> — that does not animate page
- * invert and only delays handoff (broken Opt-7 pattern).
+ * filters and only delays handoff (broken Opt-7 pattern).
  */
 export function removeShield(): boolean {
   const shield = document.getElementById(SHIELD_ID);

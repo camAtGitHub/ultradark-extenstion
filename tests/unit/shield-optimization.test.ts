@@ -15,6 +15,7 @@ import {
   PRE_INJECT_CSS,
   SHIELD_ID,
   PREINJECT_ID,
+  SHIELD_BRIGHTNESS_PERCENT,
 } from "../../src/content/instant-shield";
 
 describe("Instant Shield (production helpers)", () => {
@@ -42,15 +43,17 @@ describe("Instant Shield (production helpers)", () => {
     delete (global as { window?: Window & typeof globalThis }).window;
   });
 
-  it("applyShield() creates #udr-shield with invert filter CSS", () => {
+  it("applyShield() creates #udr-shield with dim brightness filter (not invert)", () => {
     const created = applyShield();
 
     expect(created).toBe(true);
     const shield = document.getElementById(SHIELD_ID);
     expect(shield).not.toBeNull();
     expect(shield?.tagName.toLowerCase()).toBe("style");
-    expect(shield?.textContent).toContain("invert(1)");
-    expect(shield?.textContent).toContain("hue-rotate(180deg)");
+    // Dim shield: light stays dark, native-dark stays dark (invert would flash white)
+    expect(shield?.textContent).toContain(`brightness(${SHIELD_BRIGHTNESS_PERCENT}%)`);
+    expect(shield?.textContent).not.toContain("invert(");
+    expect(shield?.textContent).not.toContain("hue-rotate");
     // Earliest cascade: prepended onto documentElement
     expect(document.documentElement.firstChild).toBe(shield);
   });
