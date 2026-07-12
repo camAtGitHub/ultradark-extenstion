@@ -7,7 +7,11 @@ import { getSettings, setSettings } from "../utils/storage";
 import { urlExcluded } from "../utils/regex";
 import { isAlreadyDarkTheme } from "../utils/dark-detection";
 import { debugSync, initDebugCache, updateDebugCache } from "../utils/logger";
-import { applyPhotonInverter, removePhotonInverter } from "./algorithms/photon-inverter";
+import {
+  applyPhotonInverter,
+  removePhotonInverter,
+  generatePhotonInverterCSS,
+} from "./algorithms/photon-inverter";
 import { detectFramework } from "../utils/native-dark";
 import { applyChromaSemantic, resetChromaSemantic } from "./algorithms/chroma-semantic";
 import { applyDomWalker, resetDomWalker } from "./algorithms/dom-walker";
@@ -206,6 +210,84 @@ function applyFilterCss(settings: Settings): void {
   });
 
   tag.textContent = css;
+}
+
+/**
+ * Lightweight slider / filter refresh when UltraDark is already applied.
+ *
+ * Used by the settings-updated fast path so dragging popup sliders updates the
+ * page without re-running dark detection, framework passive exits, or full
+ * algorithm teardown (which previously caused live updates to no-op until F5).
+ */
+function reapplySliderSettings(settings: Settings): void {
+  debugSync("[UltraDark] Fast reapply of slider settings. Mode:", settings.mode);
+
+  if (settings.mode === "photon-inverter") {
+    // CSS-only: skip fixTransparentBackgrounds (already done on first apply)
+    const tag = ensureStyleTag();
+    tag.textContent = generatePhotonInverterCSS(settings);
+    return;
+  }
+
+  // All non-photon modes use applyFilterCss as the single source of truth
+  // for brightness/contrast/sepia/grayscale/blueShift.
+  applyFilterCss(settings);
+}
+
+/**
+ * Merge global settings with per-site overrides for the current URL.
+ */
+function effectiveSettingsFrom(
+  base: Settings,
+  url: string
+): {
+  use: Settings;
+  excluded: boolean;
+  per: Settings["perSite"][string];
+} {
+  const origin = new URL(url).origin;
+  const per = base.perSite[origin] || {};
+  const excluded = per.exclude === true || urlExcluded(url, base.excludeRegex);
+
+  const use: Settings = {
+    ...base,
+    ...(per.override || {}),
+  };
+
+  if (typeof per.enabled === "boolean") {
+    use.enabled = per.enabled;
+  }
+
+  return { use, excluded, per };
+}
+
+/**
+ * Handle popup/options settings changes with a fast path when the theme is
+ * already applied and only filter prefs (or same-mode tweaks) need refreshing.
+ */
+async function handleSettingsUpdated(): Promise<void> {
+  debugSync("[UltraDark] Handling settings-updated message");
+
+  const s = await getCachedSettings();
+  const { use, excluded } = effectiveSettingsFrom(s, location.href);
+
+  // Same disable/exclude gates as tick() (global enabled + exclude list)
+  if (!s.enabled || excluded) {
+    debugSync("[UltraDark] Settings update: disabled or excluded — cleaning up");
+    cleanupIfNeeded();
+    return;
+  }
+
+  // Fast path: theme already live on this mode — only refresh slider CSS.
+  // Avoids detectFramework()/passive early-return that false-positives after
+  // our own color-scheme: dark injections (oklch/perceptual/chroma).
+  if (applied && currentMode === use.mode) {
+    reapplySliderSettings(use);
+    return;
+  }
+
+  // Mode change, first apply after enable, or not yet applied → full tick
+  await tick();
 }
 
 /**
@@ -562,27 +644,14 @@ async function tick(): Promise<void> {
 
   // OPTIMIZATION 10: Fast path with cached settings
   const s = await getCachedSettings();
-
-  // Quick exclusion check before heavy processing
   const url = location.href;
-  const origin = new URL(url).origin;
-  const per = s.perSite[origin] || {};
+  const { use, excluded, per } = effectiveSettingsFrom(s, url);
 
-  // Early exit if disabled (avoid unnecessary work)
-  if (!s.enabled || per.exclude === true || urlExcluded(url, s.excludeRegex)) {
+  // Early exit if disabled or excluded (same gates as before per-site merge)
+  if (!s.enabled || excluded) {
     debugSync("[UltraDark] Skipping: Disabled or Excluded");
     cleanupIfNeeded();
     return;
-  }
-
-  // Compute effective settings (synchronous, no extra storage access)
-  const use: Settings = {
-    ...s,
-    ...(per.override || {}),
-  };
-
-  if (typeof per.enabled === "boolean") {
-    use.enabled = per.enabled;
   }
 
   debugSync("[UltraDark] Settings Loaded. Enabled:", use.enabled);
@@ -652,11 +721,17 @@ async function tick(): Promise<void> {
 
   debugSync("[UltraDark] Proceeding with Dark Mode Application. Mode:", use.mode);
 
-  const frameworkInfo = detectFramework();
-  if (shouldDetectDark && frameworkInfo.darkModeActivated) {
-    debugSync("[UltraDark] Framework native dark activated centrally. Passive mode.");
-    applyPassiveMode();
-    return;
+  // Only hand off to passive/native dark when we have NOT already applied UltraDark.
+  // Once applied, algorithms may inject color-scheme: dark / data-theme attrs that
+  // would false-positive detectFramework() and skip re-apply (breaking live sliders
+  // and mode switches until full page reload).
+  if (!applied && shouldDetectDark) {
+    const frameworkInfo = detectFramework();
+    if (frameworkInfo.darkModeActivated) {
+      debugSync("[UltraDark] Framework native dark activated centrally. Passive mode.");
+      applyPassiveMode();
+      return;
+    }
   }
 
   ensurePreInjectCss();
@@ -708,7 +783,10 @@ browser.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "udr:settings-updated") {
     debugSync("[UltraDark] Settings updated message received");
     invalidateSettingsCache(); // OPTIMIZATION 10: Clear cache on update
-    tick();
+    // Fast path when theme already applied; full tick for mode/enable changes
+    handleSettingsUpdated().catch((err) => {
+      console.error("[UltraDark] settings-updated handler failed:", err);
+    });
   } else if (msg?.type === "udr:debug-mode-changed") {
     updateDebugCache(msg.enabled);
     if (worker) {

@@ -110,19 +110,30 @@ export function detectFramework(): FrameworkInfo {
   };
   const html = document.documentElement;
 
-  // Check existing dark mode indicators first (fast path)
-  for (const attr of ["data-theme", "data-mode", "data-color-scheme"]) {
-    if (html.getAttribute(attr) === "dark") {
+  // UltraDark algorithms (oklch-cascade, perceptual-remap, chroma-semantic)
+  // inject color-scheme: dark and may set data-theme / class markers. Once we
+  // have applied, those must NOT be treated as the site's native dark mode —
+  // otherwise re-ticks (slider updates, mode switches) false-positive into
+  // passive mode and never re-apply filters.
+  const udrAlreadyApplied =
+    html.getAttribute("udr-applied") === "true" || !!html.getAttribute("data-udr-mode");
+
+  // Check existing dark mode indicators first (fast path) — only when UDR
+  // has not already taken ownership of the page.
+  if (!udrAlreadyApplied) {
+    for (const attr of ["data-theme", "data-mode", "data-color-scheme"]) {
+      if (html.getAttribute(attr) === "dark") {
+        info.hasNativeDarkMode = true;
+        info.darkModeActivated = true;
+        return info;
+      }
+    }
+    const cs = getComputedStyle(html).colorScheme;
+    if (cs === "dark" || cs === "dark light") {
       info.hasNativeDarkMode = true;
       info.darkModeActivated = true;
       return info;
     }
-  }
-  const cs = getComputedStyle(html).colorScheme;
-  if (cs === "dark" || cs === "dark light") {
-    info.hasNativeDarkMode = true;
-    info.darkModeActivated = true;
-    return info;
   }
 
   // Detect framework via CSS vars or stylesheet patterns
