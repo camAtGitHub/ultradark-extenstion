@@ -1,5 +1,6 @@
 // tests/reset-sliders.test.ts
 import { describe, it, expect } from "vitest";
+import { DEFAULTS } from "../src/utils/defaults";
 
 describe("Reset Sliders", () => {
   it("should reset all slider values to defaults", () => {
@@ -14,11 +15,11 @@ describe("Reset Sliders", () => {
 
     // Default values that Reset Sliders should restore
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Simulate reset operation
@@ -29,11 +30,11 @@ describe("Reset Sliders", () => {
     sliders.blueShift = defaults.blueShift;
 
     // Verify all sliders are reset to defaults
-    expect(sliders.brightness).toBe(90);
-    expect(sliders.contrast).toBe(110);
-    expect(sliders.sepia).toBe(0);
-    expect(sliders.grayscale).toBe(0);
-    expect(sliders.blueShift).toBe(0);
+    expect(sliders.brightness).toBe(DEFAULTS.brightness);
+    expect(sliders.contrast).toBe(DEFAULTS.contrast);
+    expect(sliders.sepia).toBe(DEFAULTS.sepia);
+    expect(sliders.grayscale).toBe(DEFAULTS.grayscale);
+    expect(sliders.blueShift).toBe(DEFAULTS.blueShift);
   });
 
   it("should only affect current view, not persistent storage", () => {
@@ -57,11 +58,11 @@ describe("Reset Sliders", () => {
 
     // Default values
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Reset sliders - should only affect current view
@@ -72,11 +73,11 @@ describe("Reset Sliders", () => {
     currentView.blueShift = defaults.blueShift;
 
     // Verify current view is reset
-    expect(currentView.brightness).toBe(90);
-    expect(currentView.contrast).toBe(110);
-    expect(currentView.sepia).toBe(0);
-    expect(currentView.grayscale).toBe(0);
-    expect(currentView.blueShift).toBe(0);
+    expect(currentView.brightness).toBe(DEFAULTS.brightness);
+    expect(currentView.contrast).toBe(DEFAULTS.contrast);
+    expect(currentView.sepia).toBe(DEFAULTS.sepia);
+    expect(currentView.grayscale).toBe(DEFAULTS.grayscale);
+    expect(currentView.blueShift).toBe(DEFAULTS.blueShift);
 
     // Verify stored settings remain unchanged
     expect(storedSettings.brightness).toBe(85);
@@ -108,11 +109,11 @@ describe("Reset Sliders", () => {
 
     // Default slider values
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Reset only the sliders
@@ -123,11 +124,11 @@ describe("Reset Sliders", () => {
     settings.blueShift = defaults.blueShift;
 
     // Verify sliders are reset
-    expect(settings.brightness).toBe(90);
-    expect(settings.contrast).toBe(110);
-    expect(settings.sepia).toBe(0);
-    expect(settings.grayscale).toBe(0);
-    expect(settings.blueShift).toBe(0);
+    expect(settings.brightness).toBe(DEFAULTS.brightness);
+    expect(settings.contrast).toBe(DEFAULTS.contrast);
+    expect(settings.sepia).toBe(DEFAULTS.sepia);
+    expect(settings.grayscale).toBe(DEFAULTS.grayscale);
+    expect(settings.blueShift).toBe(DEFAULTS.blueShift);
 
     // Verify other settings remain unchanged
     expect(settings.enabled).toBe(true);
@@ -143,20 +144,20 @@ describe("Reset Sliders", () => {
   it("should handle already-default values gracefully", () => {
     // Sliders already at default values
     const sliders = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Default values
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Reset operation
@@ -167,11 +168,11 @@ describe("Reset Sliders", () => {
     sliders.blueShift = defaults.blueShift;
 
     // Should still be at defaults
-    expect(sliders.brightness).toBe(90);
-    expect(sliders.contrast).toBe(110);
-    expect(sliders.sepia).toBe(0);
-    expect(sliders.grayscale).toBe(0);
-    expect(sliders.blueShift).toBe(0);
+    expect(sliders.brightness).toBe(DEFAULTS.brightness);
+    expect(sliders.contrast).toBe(DEFAULTS.contrast);
+    expect(sliders.sepia).toBe(DEFAULTS.sepia);
+    expect(sliders.grayscale).toBe(DEFAULTS.grayscale);
+    expect(sliders.blueShift).toBe(DEFAULTS.blueShift);
   });
 
   it("should reset all five slider values", () => {
@@ -186,11 +187,11 @@ describe("Reset Sliders", () => {
 
     // Default values
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Verify we're testing all 5 sliders
@@ -210,18 +211,18 @@ describe("Reset Sliders", () => {
   it("should use correct default values matching DEFAULTS constant", () => {
     // These should match DEFAULTS from src/utils/defaults.ts
     const resetDefaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Verify the defaults are as expected
-    expect(resetDefaults.brightness).toBe(90);
-    expect(resetDefaults.contrast).toBe(110);
-    expect(resetDefaults.sepia).toBe(0);
-    expect(resetDefaults.grayscale).toBe(0);
-    expect(resetDefaults.blueShift).toBe(0);
+    expect(resetDefaults.brightness).toBe(DEFAULTS.brightness);
+    expect(resetDefaults.contrast).toBe(DEFAULTS.contrast);
+    expect(resetDefaults.sepia).toBe(DEFAULTS.sepia);
+    expect(resetDefaults.grayscale).toBe(DEFAULTS.grayscale);
+    expect(resetDefaults.blueShift).toBe(DEFAULTS.blueShift);
   });
 });

@@ -37,6 +37,51 @@ describe("Dark Detection - Color Utils Migration (Opt-6A)", () => {
     document = window.document;
     global.window = window as any;
     global.document = document;
+
+    // Mock realistic viewport + element rects so area-weighted sampling + MIN_SAMPLE_WEIGHT guard
+    // passes in JSDOM (real rects are 0x0, causing low totalWeight and false defer-to-shield).
+    Object.defineProperty(window, "innerWidth", {
+      value: 1024,
+      writable: true,
+      configurable: true,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      value: 768,
+      writable: true,
+      configurable: true,
+    });
+    window.Element.prototype.getBoundingClientRect = function (this: Element) {
+      const tag = (this as HTMLElement).tagName;
+      if (tag === "HTML" || tag === "BODY" || tag === "MAIN" || tag === "ARTICLE") {
+        return {
+          width: 2000,
+          height: 1500,
+          top: 0,
+          left: 0,
+          right: 2000,
+          bottom: 1500,
+          x: 0,
+          y: 0,
+        } as DOMRect;
+      }
+      return {
+        width: 400,
+        height: 300,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 300,
+        x: 0,
+        y: 0,
+      } as DOMRect;
+    };
+
+    // Ensure enough dark-weighted samples to exceed MIN_SAMPLE_WEIGHT=10 in JSDOM
+    for (let i = 0; i < 5; i++) {
+      const d = document.createElement("div");
+      d.style.backgroundColor = "rgb(20,20,20)";
+      document.body.appendChild(d);
+    }
   });
 
   it("should use parseRgbFast from color-utils for color parsing", async () => {
@@ -95,6 +140,11 @@ describe("Dark Detection - Color Utils Migration (Opt-6A)", () => {
     document.body.style.backgroundColor = "transparent";
     const main = document.querySelector("main") as HTMLElement;
     main.style.backgroundColor = "rgba(0, 0, 0, 0)";
+
+    // Ensure no residual dark children (from beforeEach) so test sees only transparent
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
 
     // Detection should skip transparent colors and fall back
     const result = isAlreadyDarkTheme();
@@ -185,6 +235,13 @@ describe("Dark Detection - Color Utils Migration (Opt-6A)", () => {
       </main>
     `;
 
+    // Re-add dark samples (innerHTML cleared dummies)
+    for (let i = 0; i < 5; i++) {
+      const d = document.createElement("div");
+      d.style.backgroundColor = "rgb(20,20,20)";
+      document.body.appendChild(d);
+    }
+
     const result = isAlreadyDarkTheme();
     expect(result).toBe(true);
   });
@@ -197,6 +254,13 @@ describe("Dark Detection - Color Utils Migration (Opt-6A)", () => {
       <main style="background-color: rgb(22, 22, 22); min-height: 200px;">Dark App Shell</main>
       <div class="card" style="background-color: rgb(250, 250, 250); width: 40px; height: 40px;">Badge</div>
     `;
+
+    // Re-add dark samples (innerHTML cleared dummies)
+    for (let i = 0; i < 5; i++) {
+      const d = document.createElement("div");
+      d.style.backgroundColor = "rgb(20,20,20)";
+      document.body.appendChild(d);
+    }
 
     const result = isAlreadyDarkTheme();
     expect(result).toBe(true);

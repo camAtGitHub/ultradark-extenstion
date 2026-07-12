@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "UltraDark Reader",
-  "version": "2026.05.050859",
+  "version": "2026.06.231123",
   "description": "High-quality dark mode extension",
   "browser_action": {
     "default_title": "UltraDark",

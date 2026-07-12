@@ -75,7 +75,9 @@ function activateNativeDark(fwName: string): boolean {
   for (const strategy of strategies) {
     try {
       strategy.apply();
-      const bodyBg = getComputedStyle(document.body).backgroundColor;
+      const bodyBg = document.body
+        ? getComputedStyle(document.body).backgroundColor
+        : "rgb(255,255,255)";
       const rgb = parseRgbFast(bodyBg);
       if (rgb && getRelativeLuminance(rgb.r, rgb.g, rgb.b) < 0.2) {
         // Record what this activation set

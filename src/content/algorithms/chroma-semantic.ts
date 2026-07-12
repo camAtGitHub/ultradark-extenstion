@@ -1294,4 +1294,3 @@ export function resetChromaSemantic(): void {
   clearActivationAttrs();
   debugSync("[Chroma v2] Reset complete");
 }
-

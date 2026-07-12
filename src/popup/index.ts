@@ -1,6 +1,7 @@
 // src/popup/index.ts
 import type { Settings } from "../types/settings";
 import { getSettings, setSettings, originFromUrl } from "../utils/storage";
+import { DEFAULTS } from "../utils/defaults";
 
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
 const $$ = (sel: string) => document.querySelectorAll(sel);
@@ -42,7 +43,7 @@ function debounce<T extends (...args: unknown[]) => void>(
   };
 }
 
-async function init() {
+async function init(): Promise<void> {
   const s = await getSettings();
   // Bind controls
   const toggle = $("#toggle") as HTMLInputElement;
@@ -63,7 +64,7 @@ async function init() {
     gryV = $("#gryV"),
     bluV = $("#bluV");
 
-  function reflect(st: Settings) {
+  function reflect(st: Settings): void {
     toggle.checked = st.enabled;
     amoled.checked = st.amoled;
     optimizer.checked = st.optimizerEnabled;
@@ -122,7 +123,7 @@ async function init() {
     value: number,
     min: number,
     max: number
-  ) {
+  ): void {
     const percent = ((value - min) / (max - min)) * 100;
     const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
     const track = getComputedStyle(document.documentElement)
@@ -168,7 +169,7 @@ async function init() {
     label: HTMLElement,
     min: number,
     max: number
-  ) {
+  ): void {
     // Create a debounced version of the settings update function
     const debouncedUpdate = debounce(async (value: number) => {
       // @ts-expect-error - Settings type allows numeric values for slider keys
@@ -192,7 +193,7 @@ async function init() {
     };
   }
 
-  function updateContrastSliderState(optimizerEnabled: boolean) {
+  function updateContrastSliderState(optimizerEnabled: boolean): void {
     const contrastSliderRow = contrast.closest(".slider-row") as HTMLElement;
     if (optimizerEnabled) {
       contrast.disabled = true;
@@ -242,11 +243,11 @@ async function init() {
   $("#resetSiteSettings").addEventListener("click", async () => {
     // Reset sliders to default values
     const defaultValues = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Update UI sliders and values

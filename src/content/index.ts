@@ -60,30 +60,12 @@ function invalidateSettingsCache(): void {
 (async () => {
   await initDebugCache();
   debugCacheInitialized = true;
-  console.log("[UltraDark Content Script] Initialized");
+  debugSync("[UltraDark Content Script] Initialized");
 })();
 
-async function effectiveSettingsFor(
-  url: string,
-  base: Settings
-): Promise<{ use: Settings; excluded: boolean }> {
-  const origin = new URL(url).origin;
-  const per = base.perSite[origin] || {};
-  const excluded = per.exclude === true || urlExcluded(url, base.excludeRegex);
-
-  const merged: Settings = {
-    ...base,
-    ...(per.override || {}),
-  };
-
-  if (typeof per.enabled === "boolean") merged.enabled = per.enabled;
-
-  return { use: merged, excluded: false };
-}
-
-function applyShield() {
+function applyShield(): void {
   if (document.getElementById("udr-shield")) {
-    console.log("[UltraDark][Shield] Shield already active, skipping");
+    debugSync("[UltraDark][Shield] Shield already active, skipping");
     return;
   }
 
@@ -104,7 +86,7 @@ function applyShield() {
   // Insert at document start for earliest paint
   document.documentElement.prepend(shield);
   shieldActive = true;
-  console.log("[UltraDark][Shield] Instant Shield applied");
+  debugSync("[UltraDark][Shield] Instant Shield applied");
 }
 
 /**
@@ -143,8 +125,8 @@ function removeShield(): void {
   }, 100);
 }
 
-function applyPassiveMode() {
-  console.log("[UltraDark] Native dark theme detected. Engaging Passive Mode.");
+function applyPassiveMode(): void {
+  debugSync("[UltraDark] Native dark theme detected. Engaging Passive Mode.");
 
   document.documentElement.setAttribute("data-udr-state", "passive");
 
@@ -163,7 +145,7 @@ function applyPassiveMode() {
   `;
   document.head.appendChild(style);
 
-  console.log("[UltraDark] Passive Mode applied");
+  debugSync("[UltraDark] Passive Mode applied");
 }
 
 const PRE_INJECT_CSS = `
@@ -173,7 +155,7 @@ body {
   color: #e0e0e0 !important;
 }`;
 
-function ensurePreInjectCss() {
+function ensurePreInjectCss(): void {
   if (!preInjectTag) {
     preInjectTag = document.createElement("style");
     preInjectTag.id = "udr-preinject";
@@ -187,7 +169,7 @@ function ensurePreInjectCss() {
   preInjected = true;
 }
 
-function removePreInjectCss() {
+function removePreInjectCss(): void {
   if (preInjectTag?.parentNode) {
     preInjectTag.parentNode.removeChild(preInjectTag);
   }
@@ -210,8 +192,8 @@ function hueRotateFromBlueShift(blueShift: number): number {
  * For photon-inverter: invert:true adds the full inversion chain.
  * For all others:      invert:false applies adjustments only.
  */
-function applyFilterCss(settings: Settings) {
-  console.log("[UltraDark] Applying Global Filter Sliders...");
+function applyFilterCss(settings: Settings): void {
+  debugSync("[UltraDark] Applying Global Filter Sliders...");
   const tag = ensureStyleTag();
   const css = buildCss({
     brightness: settings.brightness,
@@ -230,7 +212,7 @@ function applyFilterCss(settings: Settings) {
  * Reset whichever algorithm is currently active.
  * Each algorithm has its own unique reset function.
  */
-function resetModeArtifacts() {
+function resetModeArtifacts(): void {
   if (currentMode === "photon-inverter") {
     removePhotonInverter();
   } else if (currentMode === "dom-walker") {
@@ -259,8 +241,8 @@ function resetModeArtifacts() {
  *     (brightness, contrast, sepia, grayscale, blueShift) as a CSS filter on
  *     <html>. The algorithm then runs and must NOT re-apply those values.
  */
-function applyCss(s: Settings) {
-  console.log("[UltraDark] Applying CSS with mode:", s.mode);
+function applyCss(s: Settings): void {
+  debugSync("[UltraDark] Applying CSS with mode:", s.mode);
 
   resetModeArtifacts();
 
@@ -268,7 +250,7 @@ function applyCss(s: Settings) {
     // CRITICAL: remove pre-inject so original text colours invert correctly.
     // Pre-inject forces text to #e0e0e0; when inverted that becomes dark grey
     // instead of the expected near-white. Photon inverter manages its own CSS.
-    console.log("[UltraDark] Removing Pre-Inject styles for Photon Inverter.");
+    debugSync("[UltraDark] Removing Pre-Inject styles for Photon Inverter.");
     removePreInjectCss();
     applyPhotonInverter(s);
   } else if (s.mode === "dom-walker") {
@@ -286,7 +268,7 @@ function applyCss(s: Settings) {
     applyFilterCss(s);
     applyPerceptualRemap(s);
   } else {
-    console.log("[UltraDark] Unknown mode, falling back to photon-inverter");
+    debugSync("[UltraDark] Unknown mode, falling back to photon-inverter");
     removePreInjectCss();
     applyPhotonInverter(s);
   }
@@ -303,8 +285,8 @@ function applyCss(s: Settings) {
   applied = true;
 }
 
-function removeCss() {
-  console.log("[UltraDark] Removing dark theme CSS");
+function removeCss(): void {
+  debugSync("[UltraDark] Removing dark theme CSS");
 
   resetModeArtifacts();
 
@@ -354,7 +336,7 @@ function removeCss() {
   applied = false;
 }
 
-function startObserverForSpa() {
+function startObserverForSpa(): void {
   if (spaObserver) return;
   spaObserver = new MutationObserver(() => {
     if (applied) {
@@ -383,7 +365,7 @@ let workerInitPromise: Promise<void> | null = null;
 
 async function startOptimizerIfEnabled(s: Settings): Promise<void> {
   if (!s.optimizerEnabled) {
-    console.log("[UltraDark][Optimizer] Disabled");
+    debugSync("[UltraDark][Optimizer] Disabled");
     return;
   }
 
@@ -422,13 +404,13 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
       };
 
       if (data.type === "debug" && data.message) {
-        console.log("[UltraDark]", ...data.message);
+        debugSync("[UltraDark]", ...data.message);
         return;
       }
 
       const { suggestedContrast } = data;
       if (typeof suggestedContrast === "number") {
-        console.log("[UltraDark][Optimizer] Suggestion:", suggestedContrast + "%");
+        debugSync("[UltraDark][Optimizer] Suggestion:", suggestedContrast + "%");
         const tag = document.getElementById("udr-style");
         if (tag) {
           const bounded = Math.min(200, Math.max(50, suggestedContrast));
@@ -528,12 +510,12 @@ function scheduleDarkRecheck(): void {
   if (darkRecheckScheduled) return;
   darkRecheckScheduled = true;
 
-  console.log("[UltraDark][Recheck] Scheduling deferred dark detection re-check...");
+  debugSync("[UltraDark][Recheck] Scheduling deferred dark detection re-check...");
 
   waitForWindowLoad(3000).then(() => {
     // Guard: if user/SPA navigation already removed styles, skip
     if (!applied) {
-      console.log("[UltraDark][Recheck] Styles already removed, skipping re-check.");
+      debugSync("[UltraDark][Recheck] Styles already removed, skipping re-check.");
       darkRecheckScheduled = false;
       return;
     }
@@ -551,23 +533,24 @@ function scheduleDarkRecheck(): void {
     if (udrPreinject) udrPreinject.id = "_udr-preinject-hidden";
     if (udrShield) udrShield.id = "_udr-shield-hidden";
 
-    console.log("[UltraDark][Recheck] Running post-load dark detection...");
-    const isDarkNow = isAlreadyDarkTheme();
-
-    // Restore markers
-    if (udrApplied) html.setAttribute("udr-applied", udrApplied);
-    if (udrStyle) udrStyle.id = "udr-style";
-    if (udrPreinject) udrPreinject.id = "udr-preinject";
-    if (udrShield) udrShield.id = "udr-shield";
+    debugSync("[UltraDark][Recheck] Running post-load dark detection...");
+    let isDarkNow = false;
+    try {
+      isDarkNow = isAlreadyDarkTheme();
+    } finally {
+      // Restore markers (defensive, even on error)
+      if (udrApplied) html.setAttribute("udr-applied", udrApplied);
+      if (udrStyle) udrStyle.id = "udr-style";
+      if (udrPreinject) udrPreinject.id = "udr-preinject";
+      if (udrShield) udrShield.id = "udr-shield";
+    }
 
     if (isDarkNow) {
-      console.log(
-        "[UltraDark][Recheck] ✅ Site IS dark after full load. Switching to Passive Mode."
-      );
+      debugSync("[UltraDark][Recheck] ✅ Site IS dark after full load. Switching to Passive Mode.");
       removeCss();
       applyPassiveMode();
     } else {
-      console.log("[UltraDark][Recheck] Site is light after full load. Keeping UltraDark active.");
+      debugSync("[UltraDark][Recheck] Site is light after full load. Keeping UltraDark active.");
     }
 
     darkRecheckScheduled = false;
@@ -613,18 +596,18 @@ async function tick(): Promise<void> {
   const shouldDetectDark = use.skipDarkSites && !per.forceDarkMode;
 
   if (shouldDetectDark && isDocumentBodyReady()) {
-    console.log("[UltraDark] Running Early Detection (Body Ready)...");
+    debugSync("[UltraDark] Running Early Detection (Body Ready)...");
     if (isAlreadyDarkTheme()) {
-      console.log("[UltraDark] Early Detection: Dark Theme Found. Applying Passive Mode.");
+      debugSync("[UltraDark] Early Detection: Dark Theme Found. Applying Passive Mode.");
       applyPassiveMode();
       return;
     } else {
-      console.log("[UltraDark] Early Detection: Light Theme Found.");
+      debugSync("[UltraDark] Early Detection: Light Theme Found.");
     }
   }
 
   if (!applied && !shieldActive && !preInjected) {
-    console.log("[UltraDark] Applying Shield...");
+    debugSync("[UltraDark] Applying Shield...");
     applyShield();
   }
 
@@ -639,12 +622,12 @@ async function tick(): Promise<void> {
   // guarantees the DOM is parsed — external stylesheets may still be pending,
   // causing getComputedStyle to return incomplete values.
   if (shouldDetectDark && document.readyState !== "complete") {
-    console.log("[UltraDark] Waiting briefly for stylesheets before post-detection...");
+    debugSync("[UltraDark] Waiting briefly for stylesheets before post-detection...");
     await waitForWindowLoad(500);
   }
 
   if (shouldDetectDark && !applied && !preInjected) {
-    console.log("[UltraDark] Running Post-Detection (DOM Ready)...");
+    debugSync("[UltraDark] Running Post-Detection (DOM Ready)...");
     // Temporarily hide the shield's ID so isAlreadyDarkTheme()'s guard
     // doesn't abort. The <style> element stays in the DOM — the inversion
     // filter keeps rendering — only getElementById("udr-shield") returns null.
@@ -652,22 +635,26 @@ async function tick(): Promise<void> {
     // sampling sees the site's real colours, not the inverted ones.
     const shield = document.getElementById("udr-shield");
     if (shield) shield.id = "_udr-shield-detection";
-    const detectedDark = isAlreadyDarkTheme();
-    if (shield) shield.id = "udr-shield";
+    let detectedDark = false;
+    try {
+      detectedDark = isAlreadyDarkTheme();
+    } finally {
+      if (shield) shield.id = "udr-shield";
+    }
 
     if (detectedDark) {
-      console.log("[UltraDark] Post-Detection: Dark Theme Found. Switching to Passive Mode.");
+      debugSync("[UltraDark] Post-Detection: Dark Theme Found. Switching to Passive Mode.");
       removeShield();
       applyPassiveMode();
       return;
     }
   }
 
-  console.log("[UltraDark] Proceeding with Dark Mode Application. Mode:", use.mode);
+  debugSync("[UltraDark] Proceeding with Dark Mode Application. Mode:", use.mode);
 
   const frameworkInfo = detectFramework();
-  if (frameworkInfo.darkModeActivated) {
-    console.log("[UltraDark] Framework native dark activated centrally. Passive mode.");
+  if (shouldDetectDark && frameworkInfo.darkModeActivated) {
+    debugSync("[UltraDark] Framework native dark activated centrally. Passive mode.");
     applyPassiveMode();
     return;
   }
@@ -719,7 +706,7 @@ function cleanupIfNeeded(): void {
 
 browser.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "udr:settings-updated") {
-    console.log("[UltraDark] Settings updated message received");
+    debugSync("[UltraDark] Settings updated message received");
     invalidateSettingsCache(); // OPTIMIZATION 10: Clear cache on update
     tick();
   } else if (msg?.type === "udr:debug-mode-changed") {

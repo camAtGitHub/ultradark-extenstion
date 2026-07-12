@@ -1,5 +1,6 @@
 // tests/unit/reset-sliders-storage.test.ts
 import { describe, it, expect } from "vitest";
+import { DEFAULTS } from "../../src/utils/defaults";
 
 /**
  * Tests for reset sliders functionality - ensuring changes persist to storage
@@ -52,11 +53,11 @@ describe("Reset Sliders - Storage Persistence", () => {
 
     // Default values that should be saved
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     // Simulate reset operation
@@ -98,12 +99,12 @@ describe("Reset Sliders - Storage Persistence", () => {
   it("should reset all five slider values to DEFAULTS", () => {
     // Import defaults from the actual source
     // This ensures test uses same values as implementation
-    const DEFAULTS = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+    const resetDefaults = {
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     const currentSettings = {
@@ -115,7 +116,7 @@ describe("Reset Sliders - Storage Persistence", () => {
     };
 
     // Reset operation
-    Object.assign(currentSettings, DEFAULTS);
+    Object.assign(currentSettings, resetDefaults);
 
     // Verify each slider matches defaults
     expect(currentSettings.brightness).toBe(DEFAULTS.brightness);
@@ -182,11 +183,11 @@ describe("Reset Sliders - Storage Persistence", () => {
 
     // Reset only sliders
     const defaults = {
-      brightness: 90,
-      contrast: 110,
-      sepia: 0,
-      grayscale: 0,
-      blueShift: 0,
+      brightness: DEFAULTS.brightness,
+      contrast: DEFAULTS.contrast,
+      sepia: DEFAULTS.sepia,
+      grayscale: DEFAULTS.grayscale,
+      blueShift: DEFAULTS.blueShift,
     };
 
     settings.brightness = defaults.brightness;
@@ -196,11 +197,11 @@ describe("Reset Sliders - Storage Persistence", () => {
     settings.blueShift = defaults.blueShift;
 
     // Verify sliders are reset
-    expect(settings.brightness).toBe(90);
-    expect(settings.contrast).toBe(110);
-    expect(settings.sepia).toBe(0);
-    expect(settings.grayscale).toBe(0);
-    expect(settings.blueShift).toBe(0);
+    expect(settings.brightness).toBe(DEFAULTS.brightness);
+    expect(settings.contrast).toBe(DEFAULTS.contrast);
+    expect(settings.sepia).toBe(DEFAULTS.sepia);
+    expect(settings.grayscale).toBe(DEFAULTS.grayscale);
+    expect(settings.blueShift).toBe(DEFAULTS.blueShift);
 
     // Verify other settings unchanged
     expect(settings.enabled).toBe(true);

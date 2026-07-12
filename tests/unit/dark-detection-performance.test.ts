@@ -46,6 +46,50 @@ describe("Dark Detection - Layout Thrashing Prevention (Opt-1)", () => {
     global.document = document;
     global.window = window;
     global.getComputedStyle = window.getComputedStyle.bind(window);
+
+    // Mock viewport + rects for MIN_SAMPLE_WEIGHT (area weights) in JSDOM; keeps guard from falsely deferring
+    Object.defineProperty(window, "innerWidth", {
+      value: 1024,
+      writable: true,
+      configurable: true,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      value: 768,
+      writable: true,
+      configurable: true,
+    });
+    window.Element.prototype.getBoundingClientRect = function (this: Element) {
+      const tag = (this as HTMLElement).tagName;
+      if (["HTML", "BODY", "MAIN", "HEADER", "ARTICLE"].includes(tag)) {
+        return {
+          width: 2000,
+          height: 1500,
+          top: 0,
+          left: 0,
+          right: 2000,
+          bottom: 1500,
+          x: 0,
+          y: 0,
+        } as DOMRect;
+      }
+      return {
+        width: 400,
+        height: 300,
+        top: 0,
+        left: 0,
+        right: 400,
+        bottom: 300,
+        x: 0,
+        y: 0,
+      } as DOMRect;
+    };
+
+    // Ensure enough dark-weighted samples to exceed MIN_SAMPLE_WEIGHT=10 in JSDOM
+    for (let i = 0; i < 5; i++) {
+      const d = document.createElement("div");
+      d.style.backgroundColor = "rgb(20,20,20)";
+      document.body.appendChild(d);
+    }
   });
 
   it("should batch getComputedStyle calls instead of interleaving with DOM reads", async () => {
@@ -171,6 +215,13 @@ describe("Dark Detection - Layout Thrashing Prevention (Opt-1)", () => {
 
     document.body.style.backgroundColor = "rgb(20, 20, 20)";
 
+    // Re-add dark samples (innerHTML cleared the beforeEach dummies)
+    for (let i = 0; i < 5; i++) {
+      const d = document.createElement("div");
+      d.style.backgroundColor = "rgb(20,20,20)";
+      document.body.appendChild(d);
+    }
+
     const result = isAlreadyDarkTheme();
 
     // Should correctly detect dark theme even with batched processing
@@ -183,6 +234,10 @@ describe("Dark Detection - Layout Thrashing Prevention (Opt-1)", () => {
     // Empty body with transparent backgrounds
     document.body.innerHTML = "";
     document.body.style.backgroundColor = "transparent";
+    // Ensure no residual children (from beforeEach dummies)
+    while (document.body.firstChild) {
+      document.body.removeChild(document.body.firstChild);
+    }
 
     // Should not throw and should return false (default to light)
     expect(() => {
