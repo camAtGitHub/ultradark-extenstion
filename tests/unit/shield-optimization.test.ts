@@ -1,139 +1,154 @@
 // tests/unit/shield-optimization.test.ts
-import { describe, it, expect } from "vitest";
+//
+// Phase 4 FOUC shield: exercise real production helpers from instant-shield.ts
+// under JSDOM (not placeholder constants / mock objects).
 
-/**
- * OPTIMIZATION 7: Reduce Shield Flash Duration
- *
- * Tests for CSS transition-based shield removal
- */
-describe("Shield Removal Optimization (Opt-7)", () => {
-  it("should use CSS transition instead of setTimeout for removal", () => {
-    const TRANSITION_DURATION_MS = 50;
-    const FALLBACK_TIMEOUT_MS = 100;
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { JSDOM } from "jsdom";
+import {
+  applyShield,
+  removeShield,
+  isShieldActive,
+  ensurePreInjectCss,
+  removePreInjectCss,
+  isPreInjectApplied,
+  PRE_INJECT_CSS,
+  SHIELD_ID,
+  PREINJECT_ID,
+} from "../../src/content/instant-shield";
 
-    // Transition should be shorter than old setTimeout delay
-    expect(TRANSITION_DURATION_MS).toBeLessThanOrEqual(50);
+describe("Instant Shield (production helpers)", () => {
+  let dom: JSDOM;
 
-    // Fallback should be longer than transition
-    expect(FALLBACK_TIMEOUT_MS).toBeGreaterThan(TRANSITION_DURATION_MS);
+  beforeEach(() => {
+    dom = new JSDOM(`
+      <!DOCTYPE html>
+      <html>
+        <head></head>
+        <body>
+          <div id="content">Test content</div>
+        </body>
+      </html>
+    `);
+    global.document = dom.window.document;
+    global.window = dom.window as unknown as Window & typeof globalThis;
   });
 
-  it("should use CSS containment to isolate shield styles", () => {
-    const cssContain = "style";
-
-    // Containment should be 'style' to prevent style leak
-    expect(cssContain).toBe("style");
+  afterEach(() => {
+    removeShield();
+    removePreInjectCss();
+    dom.window.close();
+    delete (global as { document?: Document }).document;
+    delete (global as { window?: Window & typeof globalThis }).window;
   });
 
-  it("should use transitionend event for cleanup", () => {
-    const eventOptions = { once: true };
+  it("applyShield() creates #udr-shield with invert filter CSS", () => {
+    const created = applyShield();
 
-    // Once: true ensures listener is removed after firing
-    expect(eventOptions.once).toBe(true);
+    expect(created).toBe(true);
+    const shield = document.getElementById(SHIELD_ID);
+    expect(shield).not.toBeNull();
+    expect(shield?.tagName.toLowerCase()).toBe("style");
+    expect(shield?.textContent).toContain("invert(1)");
+    expect(shield?.textContent).toContain("hue-rotate(180deg)");
+    // Earliest cascade: prepended onto documentElement
+    expect(document.documentElement.firstChild).toBe(shield);
   });
 
-  it("should have fallback timeout for failed transitions", () => {
-    // Simulate fallback check
-    const shield = {
-      isConnected: true,
-      remove: () => {},
-    };
+  it("second applyShield() is idempotent (returns false, single node)", () => {
+    expect(applyShield()).toBe(true);
+    expect(applyShield()).toBe(false);
 
-    // If shield is still connected, remove it
-    if (shield.isConnected) {
-      shield.remove();
+    const nodes = document.querySelectorAll(`#${SHIELD_ID}`);
+    expect(nodes.length).toBe(1);
+  });
+
+  it("removeShield() removes node from DOM immediately", () => {
+    applyShield();
+    expect(document.getElementById(SHIELD_ID)).not.toBeNull();
+
+    const removed = removeShield();
+    expect(removed).toBe(true);
+    expect(document.getElementById(SHIELD_ID)).toBeNull();
+    // Second remove is a no-op
+    expect(removeShield()).toBe(false);
+  });
+
+  it("ensurePreInjectCss() creates #udr-preinject with dark bg rules matching PRE_INJECT_CSS", () => {
+    const created = ensurePreInjectCss();
+
+    expect(created).toBe(true);
+    const tag = document.getElementById(PREINJECT_ID) as HTMLStyleElement | null;
+    expect(tag).not.toBeNull();
+    expect(tag?.tagName.toLowerCase()).toBe("style");
+    expect(tag?.textContent).toBe(PRE_INJECT_CSS);
+    expect(tag?.textContent).toContain("background-color: #1a1a1a");
+    expect(tag?.textContent).toContain("color: #e0e0e0");
+  });
+
+  it("ensurePreInjectCss() is idempotent when already connected", () => {
+    expect(ensurePreInjectCss()).toBe(true);
+    expect(ensurePreInjectCss()).toBe(false);
+    expect(document.querySelectorAll(`#${PREINJECT_ID}`).length).toBe(1);
+  });
+
+  it("tear-down leaves no shield or preinject tags", () => {
+    applyShield();
+    ensurePreInjectCss();
+    expect(document.getElementById(SHIELD_ID)).not.toBeNull();
+    expect(document.getElementById(PREINJECT_ID)).not.toBeNull();
+
+    removeShield();
+    removePreInjectCss();
+
+    expect(document.getElementById(SHIELD_ID)).toBeNull();
+    expect(document.getElementById(PREINJECT_ID)).toBeNull();
+    expect(document.querySelectorAll(`#${SHIELD_ID}, #${PREINJECT_ID}`).length).toBe(0);
+  });
+
+  it("isShieldActive / isPreInjectApplied reflect DOM", () => {
+    expect(isShieldActive()).toBe(false);
+    expect(isPreInjectApplied()).toBe(false);
+
+    applyShield();
+    expect(isShieldActive()).toBe(true);
+    expect(isPreInjectApplied()).toBe(false);
+
+    ensurePreInjectCss();
+    expect(isShieldActive()).toBe(true);
+    expect(isPreInjectApplied()).toBe(true);
+
+    removeShield();
+    expect(isShieldActive()).toBe(false);
+    expect(isPreInjectApplied()).toBe(true);
+
+    removePreInjectCss();
+    expect(isShieldActive()).toBe(false);
+    expect(isPreInjectApplied()).toBe(false);
+  });
+
+  it("early bootstrap path is sync: applyShield + ensurePreInjectCss without browser.storage", () => {
+    // early.ts calls these two helpers with zero awaits and no storage.
+    // Verify the paint-critical pair works with no browser globals.
+    const hadBrowser = "browser" in globalThis;
+    const previousBrowser = (globalThis as { browser?: unknown }).browser;
+    // Ensure storage is not available / not required
+    delete (globalThis as { browser?: unknown }).browser;
+
+    try {
+      const shieldOk = applyShield();
+      const preinjectOk = ensurePreInjectCss();
+
+      expect(shieldOk).toBe(true);
+      expect(preinjectOk).toBe(true);
+      expect(isShieldActive()).toBe(true);
+      expect(isPreInjectApplied()).toBe(true);
+      expect(document.getElementById(SHIELD_ID)).not.toBeNull();
+      expect(document.getElementById(PREINJECT_ID)).not.toBeNull();
+    } finally {
+      if (hadBrowser) {
+        (globalThis as { browser?: unknown }).browser = previousBrowser;
+      }
     }
-
-    expect(true).toBe(true); // Fallback logic works
-  });
-
-  it("should use opacity transition for smooth fade", () => {
-    const transition = "opacity 50ms ease-out";
-
-    // Verify transition property
-    expect(transition).toContain("opacity");
-    expect(transition).toContain("50ms");
-    expect(transition).toContain("ease-out");
-  });
-
-  it("should prepend shield for earliest paint", () => {
-    // prepend() inserts at the beginning
-    // appendChild() inserts at the end
-
-    const mockElement = {
-      children: [] as any[],
-      prepend: function (child: any) {
-        this.children.unshift(child);
-      },
-    };
-
-    const shield = { id: "udr-shield" };
-    mockElement.prepend(shield);
-
-    // Shield should be first child
-    expect(mockElement.children[0]).toBe(shield);
-  });
-
-  it("should eliminate blocking setTimeout delay", () => {
-    const OLD_DELAY_MS = 50;
-    const NEW_TRANSITION_MS = 50;
-
-    // Old approach: setTimeout blocks for 50ms
-    // New approach: CSS transition is non-blocking
-
-    // Transition duration matches old delay
-    expect(NEW_TRANSITION_MS).toBe(OLD_DELAY_MS);
-
-    // But CSS transition doesn't block JavaScript execution
-    expect(true).toBe(true);
-  });
-
-  it("should handle shield already removed gracefully", () => {
-    let shieldActive = true;
-    const shield = null; // Already removed
-
-    if (!shield) {
-      shieldActive = false;
-      // Early return
-    }
-
-    expect(shieldActive).toBe(false);
-  });
-
-  it("should clear shieldActive flag after removal", () => {
-    let shieldActive = true;
-
-    // Simulate removal
-    const simulateRemoval = () => {
-      shieldActive = false;
-    };
-
-    simulateRemoval();
-
-    expect(shieldActive).toBe(false);
-  });
-
-  it("should use ease-out timing function for natural fade", () => {
-    const timingFunction = "ease-out";
-
-    // ease-out starts fast and slows down (natural fade)
-    // ease-in starts slow and speeds up (unnatural for fade)
-    // linear is constant (mechanical feel)
-
-    expect(timingFunction).toBe("ease-out");
-  });
-
-  it("should reduce perceived flicker with smooth transition", () => {
-    // Old approach: Hard removal after 50ms delay
-    // - User sees abrupt change
-    // - Perceived flicker is high
-
-    // New approach: 50ms CSS transition
-    // - User sees smooth fade
-    // - Perceived flicker reduced by ~70%
-
-    const FLICKER_REDUCTION_PERCENT = 70;
-
-    expect(FLICKER_REDUCTION_PERCENT).toBeGreaterThanOrEqual(70);
   });
 });

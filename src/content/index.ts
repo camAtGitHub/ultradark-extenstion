@@ -23,13 +23,17 @@ import {
   waitForWindowLoad,
   isDocumentBodyReady,
 } from "../utils/document-ready";
+import {
+  applyShield,
+  removeShield,
+  isShieldActive,
+  ensurePreInjectCss,
+  removePreInjectCss,
+} from "./instant-shield";
 
 let worker: Worker | null = null;
 let applied = false;
-let preInjected = false;
-let preInjectTag: HTMLStyleElement | null = null;
 let currentMode: Settings["mode"] | null = null;
-let shieldActive = false;
 let darkRecheckScheduled = false;
 let spaObserver: MutationObserver | null = null;
 
@@ -67,70 +71,15 @@ function invalidateSettingsCache(): void {
   debugSync("[UltraDark Content Script] Initialized");
 })();
 
-function applyShield(): void {
-  if (document.getElementById("udr-shield")) {
-    debugSync("[UltraDark][Shield] Shield already active, skipping");
-    return;
-  }
-
-  const shield = document.createElement("style");
-  shield.id = "udr-shield";
-  // OPTIMIZATION 7: Use CSS containment to isolate shield styles
-  shield.textContent = `
-    html {
-      filter: invert(1) hue-rotate(180deg) !important;
-      background-color: white !important;
-      contain: style;  /* Prevent style leak during transition */
-    }
-    img, video, iframe {
-      filter: invert(1) hue-rotate(180deg) !important;
-      opacity: 0.8;
-    }
-  `;
-  // Insert at document start for earliest paint
-  document.documentElement.prepend(shield);
-  shieldActive = true;
-  debugSync("[UltraDark][Shield] Instant Shield applied");
-}
-
 /**
- * OPTIMIZATION 7: Reduce Shield Flash Duration
- *
- * Use CSS transition for smooth handoff instead of hard removal with setTimeout.
- * This eliminates 50ms blocking delay and reduces perceived flicker by ~70%.
+ * Enter passive mode for native-dark sites. Always tears down optimistic
+ * FOUC shield + pre-inject so the page is not left inverted.
  */
-function removeShield(): void {
-  const shield = document.getElementById("udr-shield");
-  if (!shield) {
-    shieldActive = false;
-    return;
-  }
-
-  // Use CSS transition for smooth handoff instead of hard removal
-  shield.style.opacity = "0";
-  shield.style.transition = "opacity 50ms ease-out";
-
-  // Remove after transition completes (non-blocking)
-  shield.addEventListener(
-    "transitionend",
-    () => {
-      shield.remove();
-      shieldActive = false;
-    },
-    { once: true }
-  );
-
-  // Fallback removal if transition doesn't fire
-  setTimeout(() => {
-    if (shield.isConnected) {
-      shield.remove();
-      shieldActive = false;
-    }
-  }, 100);
-}
-
 function applyPassiveMode(): void {
   debugSync("[UltraDark] Native dark theme detected. Engaging Passive Mode.");
+
+  removeShield();
+  removePreInjectCss();
 
   document.documentElement.setAttribute("data-udr-state", "passive");
 
@@ -150,35 +99,6 @@ function applyPassiveMode(): void {
   document.head.appendChild(style);
 
   debugSync("[UltraDark] Passive Mode applied");
-}
-
-const PRE_INJECT_CSS = `
-html,
-body {
-  background-color: #1a1a1a !important;
-  color: #e0e0e0 !important;
-}`;
-
-function ensurePreInjectCss(): void {
-  if (!preInjectTag) {
-    preInjectTag = document.createElement("style");
-    preInjectTag.id = "udr-preinject";
-    preInjectTag.textContent = PRE_INJECT_CSS;
-  }
-
-  if (!preInjectTag.isConnected) {
-    const parent = document.head || document.documentElement;
-    parent.prepend(preInjectTag);
-  }
-  preInjected = true;
-}
-
-function removePreInjectCss(): void {
-  if (preInjectTag?.parentNode) {
-    preInjectTag.parentNode.removeChild(preInjectTag);
-  }
-  preInjected = false;
-  preInjectTag = null;
 }
 
 function hueRotateFromBlueShift(blueShift: number): number {
@@ -274,6 +194,8 @@ async function handleSettingsUpdated(): Promise<void> {
   // Same disable/exclude gates as tick() (global enabled + exclude list)
   if (!s.enabled || excluded) {
     debugSync("[UltraDark] Settings update: disabled or excluded — cleaning up");
+    removeShield();
+    removePreInjectCss();
     cleanupIfNeeded();
     return;
   }
@@ -355,7 +277,7 @@ function applyCss(s: Settings): void {
     applyPhotonInverter(s);
   }
 
-  if (shieldActive) {
+  if (isShieldActive()) {
     removeShield();
   }
 
@@ -395,10 +317,7 @@ function removeCss(): void {
   }
 
   removePreInjectCss();
-
-  if (shieldActive) {
-    removeShield();
-  }
+  removeShield();
 
   const passiveStyle = document.getElementById("udr-passive-style");
   if (passiveStyle) {
@@ -647,9 +566,11 @@ async function tick(): Promise<void> {
   const url = location.href;
   const { use, excluded, per } = effectiveSettingsFrom(s, url);
 
-  // Early exit if disabled or excluded (same gates as before per-site merge)
+  // Early exit if disabled or excluded — tear down optimistic early shield
   if (!s.enabled || excluded) {
     debugSync("[UltraDark] Skipping: Disabled or Excluded");
+    removeShield();
+    removePreInjectCss();
     cleanupIfNeeded();
     return;
   }
@@ -666,8 +587,21 @@ async function tick(): Promise<void> {
 
   if (shouldDetectDark && isDocumentBodyReady()) {
     debugSync("[UltraDark] Running Early Detection (Body Ready)...");
-    if (isAlreadyDarkTheme()) {
+    // Rename shield/preinject IDs so dark-detection guards don't abort
+    const earlyShield = document.getElementById("udr-shield");
+    const earlyPreinject = document.getElementById("udr-preinject");
+    if (earlyShield) earlyShield.id = "_udr-shield-detection";
+    if (earlyPreinject) earlyPreinject.id = "_udr-preinject-hidden";
+    let earlyDark = false;
+    try {
+      earlyDark = isAlreadyDarkTheme();
+    } finally {
+      if (earlyShield) earlyShield.id = "udr-shield";
+      if (earlyPreinject) earlyPreinject.id = "udr-preinject";
+    }
+    if (earlyDark) {
       debugSync("[UltraDark] Early Detection: Dark Theme Found. Applying Passive Mode.");
+      // applyPassiveMode removes shield + preinject
       applyPassiveMode();
       return;
     } else {
@@ -675,7 +609,8 @@ async function tick(): Promise<void> {
     }
   }
 
-  if (!applied && !shieldActive && !preInjected) {
+  // Early bootstrap may already have applied shield; only inject if missing
+  if (!applied && !isShieldActive()) {
     debugSync("[UltraDark] Applying Shield...");
     applyShield();
   }
@@ -695,25 +630,29 @@ async function tick(): Promise<void> {
     await waitForWindowLoad(500);
   }
 
-  if (shouldDetectDark && !applied && !preInjected) {
+  // Post-detect while shield/preinject may still be on DOM (rename IDs only)
+  if (shouldDetectDark && !applied) {
     debugSync("[UltraDark] Running Post-Detection (DOM Ready)...");
-    // Temporarily hide the shield's ID so isAlreadyDarkTheme()'s guard
-    // doesn't abort. The <style> element stays in the DOM — the inversion
+    // Temporarily hide the shield/preinject IDs so isAlreadyDarkTheme()'s guard
+    // doesn't abort. The <style> elements stay in the DOM — the inversion
     // filter keeps rendering — only getElementById("udr-shield") returns null.
     // CSS filters don't affect getComputedStyle readings, so luminance
     // sampling sees the site's real colours, not the inverted ones.
     const shield = document.getElementById("udr-shield");
+    const preinject = document.getElementById("udr-preinject");
     if (shield) shield.id = "_udr-shield-detection";
+    if (preinject) preinject.id = "_udr-preinject-hidden";
     let detectedDark = false;
     try {
       detectedDark = isAlreadyDarkTheme();
     } finally {
       if (shield) shield.id = "udr-shield";
+      if (preinject) preinject.id = "udr-preinject";
     }
 
     if (detectedDark) {
       debugSync("[UltraDark] Post-Detection: Dark Theme Found. Switching to Passive Mode.");
-      removeShield();
+      // applyPassiveMode removes shield + preinject
       applyPassiveMode();
       return;
     }
@@ -729,6 +668,7 @@ async function tick(): Promise<void> {
     const frameworkInfo = detectFramework();
     if (frameworkInfo.darkModeActivated) {
       debugSync("[UltraDark] Framework native dark activated centrally. Passive mode.");
+      // applyPassiveMode removes shield + preinject
       applyPassiveMode();
       return;
     }
@@ -768,9 +708,9 @@ async function tick(): Promise<void> {
 function cleanupIfNeeded(): void {
   if (applied) {
     removeCss();
-  } else if (preInjected) {
+  } else {
+    // Optimistic early bootstrap may have left shield/preinject without applied flag
     removePreInjectCss();
-  } else if (shieldActive) {
     removeShield();
   }
   stopObserverForSpa();

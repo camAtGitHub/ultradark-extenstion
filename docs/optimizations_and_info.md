@@ -12,12 +12,13 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
   - Chroma semantic (`src/content/algorithms/chroma-semantic.ts`) - Semantic color palettes based on DOM depth
   - **IMPORTANT**: All algorithms use the slider settings (brightness, contrast, sepia, grayscale, blueShift) through `applyFilterCss()` in `src/content/index.ts`, which is called for ALL modes before the algorithm-specific function
   - **NOTE**: DOM walker algorithm has been deprecated and removed as per architectural decision (Ticket UD-001)
-- **Instant Shield (Anti-FOUW)**:
-  - `applyShield()` in `src/content/index.ts` - Applies immediate CSS filter (invert + hue-rotate) to prevent white flash
-  - Shield is applied BEFORE waiting for document ready to ensure instant darkening
-  - `removeShield()` is called after the intelligent algorithm completes its first pass
-  - Images/videos are re-inverted while shield is active to maintain correct appearance
-  - Shield uses brute-force CSS filters and is replaced by sophisticated algorithms once ready
+- **Instant Shield (Anti-FOUC / Anti-FOUW)**:
+  - **Synchronous at `document_start`**: `src/content/early.ts` calls `applyShield()` + `ensurePreInjectCss()` with **zero storage awaits** so first paint is never a white flash window
+  - Shared helpers live in `src/content/instant-shield.ts` (`applyShield`, `removeShield`, `ensurePreInjectCss`, `removePreInjectCss`, `PRE_INJECT_CSS`; IDs `#udr-shield` / `#udr-preinject`)
+  - Shield CSS: invert + hue-rotate on `html`, media re-invert for images/videos; pre-inject sets dark `#1a1a1a` bg / `#e0e0e0` text (constant is source of truth; `pre-inject.css` mirrors)
+  - **Settings gate tear-down, not first paint**: after settings resolve, main pipeline (`index.ts`) removes shield+preinject if disabled / excluded / passive-native-dark; otherwise keeps protection until algorithm handoff
+  - `removeShield()` is a **hard remove** of the `#udr-shield` style node (not a `style.opacity` fade on a non-rendered `<style>` — that pattern does not animate page invert)
+  - Shield is brute-force CSS; replaced by sophisticated algorithms once ready; photon path also removes pre-inject before filter apply
 - **Shared CSS builder**: `src/content/style-template.ts` builds the injected CSS using brightness/contrast/etc.
 - **CSS Variable Hijacking**:
   - `processCSSVariables()` in `src/content/algorithms/chroma-semantic.ts` - Scans for CSS Custom Properties on :root and html

@@ -1,5 +1,5 @@
-/* Minimal pre-injection CSS to prevent Flash of Unstyled Content (FOUC)
-   Applied immediately at document_start to avoid white flash */
+/* Mirrors PRE_INJECT_CSS in instant-shield.ts (source of truth for runtime inject).
+   Not registered as manifest content_scripts CSS; early.ts injects via JS at document_start. */
 
 html,
 body {

@@ -114,6 +114,20 @@ describe("Dark Detection - Extension Style Detection", () => {
     expect(result).toBe(false);
   });
 
+  it("should detect when instant-shield style tag is present", async () => {
+    const { isAlreadyDarkTheme } = await import("../../src/utils/dark-detection");
+
+    // Production applyShield() injects #udr-shield; detection must abort so
+    // inverted pages are not treated as native dark themes.
+    const shieldTag = document.createElement("style");
+    shieldTag.id = "udr-shield";
+    shieldTag.textContent = "html { filter: invert(1) hue-rotate(180deg) !important; }";
+    document.documentElement.prepend(shieldTag);
+
+    const result = isAlreadyDarkTheme();
+    expect(result).toBe(false);
+  });
+
   it("should run normal detection when no extension markers are present", async () => {
     const { isAlreadyDarkTheme } = await import("../../src/utils/dark-detection");
 
