@@ -77,6 +77,33 @@ describe("Instant Shield (production helpers)", () => {
     expect(removeShield()).toBe(false);
   });
 
+  it("removeShield() removes detection-alias ids (late early-gate safe)", () => {
+    applyShield();
+    const shield = document.getElementById(SHIELD_ID);
+    expect(shield).not.toBeNull();
+    // Simulate index.ts dark-detection id rename
+    if (shield) {
+      shield.id = "_udr-shield-detection";
+    }
+    expect(document.getElementById(SHIELD_ID)).toBeNull();
+    expect(isShieldActive()).toBe(true);
+
+    expect(removeShield()).toBe(true);
+    expect(document.getElementById("_udr-shield-detection")).toBeNull();
+    expect(isShieldActive()).toBe(false);
+  });
+
+  it("removePreInjectCss() removes hidden detection alias", () => {
+    ensurePreInjectCss();
+    const tag = document.getElementById(PREINJECT_ID);
+    if (tag) {
+      tag.id = "_udr-preinject-hidden";
+    }
+    expect(removePreInjectCss()).toBe(true);
+    expect(document.getElementById("_udr-preinject-hidden")).toBeNull();
+    expect(isPreInjectApplied()).toBe(false);
+  });
+
   it("ensurePreInjectCss() creates #udr-preinject with dark bg rules matching PRE_INJECT_CSS", () => {
     const created = ensurePreInjectCss();
 
@@ -130,9 +157,9 @@ describe("Instant Shield (production helpers)", () => {
     expect(isPreInjectApplied()).toBe(false);
   });
 
-  it("early bootstrap path is sync: applyShield + ensurePreInjectCss without browser.storage", () => {
-    // early.ts calls these two helpers with zero awaits and no storage.
-    // Verify the paint-critical pair works with no browser globals.
+  it("paint-critical apply path works without browser.storage (optimistic FOUC)", () => {
+    // applyShield + ensurePreInjectCss must work with no storage; early.ts
+    // applies them optimistically then races a storage gate separately.
     const hadBrowser = "browser" in globalThis;
     const previousBrowser = (globalThis as { browser?: unknown }).browser;
     // Ensure storage is not available / not required

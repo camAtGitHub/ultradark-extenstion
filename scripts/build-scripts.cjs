@@ -65,7 +65,7 @@ async function buildAll() {
     });
     console.log('✔ content script built with esbuild -> dist/src/content/index.js');
 
-    // Build early document_start bootstrap (FOUC shield + pre-inject, no storage)
+    // Build early document_start bootstrap (FOUC shield + fast disable/media gate)
     await build({
       entryPoints: ['src/content/early.ts'],
       bundle: true,

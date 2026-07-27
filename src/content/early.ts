@@ -1,17 +1,6 @@
 // File: src/content/early.ts
-// Synchronous document_start bootstrap — zero awaits, no storage.
-import { debugSync } from "../utils/logger";
-import { applyShield, ensurePreInjectCss } from "./instant-shield";
+// document_start bootstrap — optimistic FOUC shield, then fast settings gate.
+// Eligibility + enable/exclude policy live in page-policy.ts; orchestration in early-bootstrap.ts.
+import { runEarlyBootstrap } from "./early-bootstrap";
 
-(() => {
-  const root = document.documentElement;
-  if (root.hasAttribute("data-udr-early")) {
-    debugSync("[UltraDark][Early] document_start bootstrap already applied");
-    return;
-  }
-
-  root.setAttribute("data-udr-early", "1");
-  applyShield();
-  ensurePreInjectCss();
-  debugSync("[UltraDark][Early] Applied shield and pre-inject CSS at document_start");
-})();
+runEarlyBootstrap();

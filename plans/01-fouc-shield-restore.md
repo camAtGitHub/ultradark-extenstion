@@ -1,5 +1,7 @@
 # Plan: Restore FOUC / Flash-of-White Shield
 
+> **Superseded for policy layer:** enable/exclude/media decisions and early storage gate are unified in `plans/02-fouc-page-policy-unify.md` (`page-policy.ts`). This historical plan still describes FOUC shield intent; Allowed APIs / “zero storage in early” greps are outdated (storage is allowed **after** optimistic paint).
+
 **Goal:** Stop the white first-paint flash on navigation by reinstating a paint-blocking anti-FOUC path. Prefer proven historical patterns over inventing new APIs.
 
 **Branch context:** UltraDark MV2 Firefox extension. Content script currently `run_at: document_start` but only injects shield **after** `await getCachedSettings()`.
@@ -10,22 +12,22 @@
 
 ### Sources consulted
 
-| Source | Finding |
-|--------|---------|
-| `docs/optimizations_and_info.md` L15–20 | “Instant Shield (Anti-FOUW)” intent: `applyShield()` before document ready; remove after algorithm first pass |
-| `src/content/index.ts` | Current `applyShield` / `removeShield` / `tick` order |
-| `src/content/pre-inject.css` | Orphan FOUC CSS (not in manifest) |
-| `manifest.json` | JS-only content script @ `document_start` — **no** `"css"` |
-| `scripts/build-scripts.cjs` | Builds only `index.js` content entry |
-| `tests/unit/shield-optimization.test.ts` | Spec stubs only — does **not** call production code |
-| `src/utils/dark-detection.ts` | Guard aborts if `#udr-shield` / `#udr-preinject` present |
-| Git `3df30b1` | Working FOUC fix: manifest `"css": ["src/content/pre-inject.css"]` @ `document_start` |
-| Git `c86717d` | **Regression:** removed manifest CSS + build copy; gated pre-inject behind runtime JS |
-| Git `1ea0681` | JS Instant Shield — still after settings await |
-| Git `c09aa554` | **Correct fix (abandoned):** `early.ts` sync shield+preinject @ `document_start`; main @ `document_idle` |
-| Git `5d6d584` | Opt-7 fade via opacity on `<style>` (ineffective for page paint) |
-| Git `deb3ab1` | Renames shield id during detection only — does not fix early paint |
-| Git `9df1e95` | Adds post-shield waits / recheck (secondary latency, not first white) |
+| Source                                   | Finding                                                                                                       |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `docs/optimizations_and_info.md` L15–20  | “Instant Shield (Anti-FOUW)” intent: `applyShield()` before document ready; remove after algorithm first pass |
+| `src/content/index.ts`                   | Current `applyShield` / `removeShield` / `tick` order                                                         |
+| `src/content/pre-inject.css`             | Orphan FOUC CSS (not in manifest)                                                                             |
+| `manifest.json`                          | JS-only content script @ `document_start` — **no** `"css"`                                                    |
+| `scripts/build-scripts.cjs`              | Builds only `index.js` content entry                                                                          |
+| `tests/unit/shield-optimization.test.ts` | Spec stubs only — does **not** call production code                                                           |
+| `src/utils/dark-detection.ts`            | Guard aborts if `#udr-shield` / `#udr-preinject` present                                                      |
+| Git `3df30b1`                            | Working FOUC fix: manifest `"css": ["src/content/pre-inject.css"]` @ `document_start`                         |
+| Git `c86717d`                            | **Regression:** removed manifest CSS + build copy; gated pre-inject behind runtime JS                         |
+| Git `1ea0681`                            | JS Instant Shield — still after settings await                                                                |
+| Git `c09aa554`                           | **Correct fix (abandoned):** `early.ts` sync shield+preinject @ `document_start`; main @ `document_idle`      |
+| Git `5d6d584`                            | Opt-7 fade via opacity on `<style>` (ineffective for page paint)                                              |
+| Git `deb3ab1`                            | Renames shield id during detection only — does not fix early paint                                            |
+| Git `9df1e95`                            | Adds post-shield waits / recheck (secondary latency, not first white)                                         |
 
 ### Root cause (evidence-based)
 
@@ -52,16 +54,16 @@ CURRENT:
 
 ### Allowed APIs (existing — do not invent)
 
-| API | Path | Notes |
-|-----|------|--------|
-| `applyShield()` / `removeShield()` | `src/content/index.ts` (local) | Move/export via shared module |
-| `ensurePreInjectCss()` / `removePreInjectCss()` | same | Keep IDs `#udr-shield`, `#udr-preinject` |
-| `PRE_INJECT_CSS` | same / `pre-inject.css` | `#1a1a1a` bg + `#e0e0e0` text |
-| `isAlreadyDarkTheme()` | `src/utils/dark-detection.ts` | Returns false if shield/preinject IDs present — **rename ID** for detection, don’t remove node |
-| `waitForDocumentReady()` / `waitForWindowLoad()` | `src/utils/document-ready.ts` | Keep for algorithm timing only |
-| `getSettings()` / `getCachedSettings()` | storage | Must **not** block first paint protection |
-| Manifest content_scripts | `manifest.json` | May add second JS entry + optional CSS |
-| esbuild IIFE build | `scripts/build-scripts.cjs` | Copy pattern from `c09aa554` for early bundle |
+| API                                              | Path                           | Notes                                                                                          |
+| ------------------------------------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `applyShield()` / `removeShield()`               | `src/content/index.ts` (local) | Move/export via shared module                                                                  |
+| `ensurePreInjectCss()` / `removePreInjectCss()`  | same                           | Keep IDs `#udr-shield`, `#udr-preinject`                                                       |
+| `PRE_INJECT_CSS`                                 | same / `pre-inject.css`        | `#1a1a1a` bg + `#e0e0e0` text                                                                  |
+| `isAlreadyDarkTheme()`                           | `src/utils/dark-detection.ts`  | Returns false if shield/preinject IDs present — **rename ID** for detection, don’t remove node |
+| `waitForDocumentReady()` / `waitForWindowLoad()` | `src/utils/document-ready.ts`  | Keep for algorithm timing only                                                                 |
+| `getSettings()` / `getCachedSettings()`          | storage                        | Must **not** block first paint protection                                                      |
+| Manifest content_scripts                         | `manifest.json`                | May add second JS entry + optional CSS                                                         |
+| esbuild IIFE build                               | `scripts/build-scripts.cjs`    | Copy pattern from `c09aa554` for early bundle                                                  |
 
 ### Anti-patterns (do NOT)
 
@@ -152,7 +154,7 @@ Revive **`early.ts` + `instant-shield.ts`** pattern from `c09aa554` (proven in-r
 ]
 ```
 
-   (If algorithm must stay at `document_start` for other reasons, list both at `document_start` with **early.js first** so it runs first.)
+(If algorithm must stay at `document_start` for other reasons, list both at `document_start` with **early.js first** so it runs first.)
 
 3. **Update** `scripts/build-scripts.cjs` — copy early esbuild block from `git show c09aa554:scripts/build-scripts.cjs`:
    - Bundle `src/content/early.ts` → `dist/src/content/early.js` (IIFE, same target as index)
@@ -275,11 +277,11 @@ npx vitest run tests/unit/shield-optimization.test.ts tests/unit/dark-detection-
 
 **Manual (Firefox load temporary add-on from `dist/`):**
 
-1. Light site cold navigation → no white flash; brief invert/dark then algorithm polish  
-2. Toggle extension off → flash may occur once; subsequent loads not inverted  
-3. Native dark site with Skip Dark Sites → passive, no double-invert  
-4. Photon + other algorithms still apply correctly  
-5. Popup sliders still live-update  
+1. Light site cold navigation → no white flash; brief invert/dark then algorithm polish
+2. Toggle extension off → flash may occur once; subsequent loads not inverted
+3. Native dark site with Skip Dark Sites → passive, no double-invert
+4. Photon + other algorithms still apply correctly
+5. Popup sliders still live-update
 
 ### Anti-pattern grep checks
 
@@ -298,13 +300,13 @@ grep -n "early" manifest.json dist/manifest.json
 
 ## Implementation order (for `/do` or sequential agents)
 
-| Order | Phase | Self-contained? |
-|-------|-------|-----------------|
-| 1 | Phase 1 — extract `instant-shield.ts`, refactor imports | Yes |
-| 2 | Phase 2 — early bootstrap + build + manifest | Depends on Phase 1 |
-| 3 | Phase 3 — gated tear-down / passive / flags | Depends on 1–2 |
-| 4 | Phase 4 — real unit tests | Depends on Phase 1 |
-| 5 | Phase 5 — docs + build/manual verification | Depends on 1–4 |
+| Order | Phase                                                   | Self-contained?    |
+| ----- | ------------------------------------------------------- | ------------------ |
+| 1     | Phase 1 — extract `instant-shield.ts`, refactor imports | Yes                |
+| 2     | Phase 2 — early bootstrap + build + manifest            | Depends on Phase 1 |
+| 3     | Phase 3 — gated tear-down / passive / flags             | Depends on 1–2     |
+| 4     | Phase 4 — real unit tests                               | Depends on Phase 1 |
+| 5     | Phase 5 — docs + build/manual verification              | Depends on 1–4     |
 
 ---
 

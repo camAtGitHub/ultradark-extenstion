@@ -13,12 +13,19 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
   - **IMPORTANT**: All algorithms use the slider settings (brightness, contrast, sepia, grayscale, blueShift) through `applyFilterCss()` in `src/content/index.ts`, which is called for ALL modes before the algorithm-specific function
   - **NOTE**: DOM walker algorithm has been deprecated and removed as per architectural decision (Ticket UD-001)
 - **Instant Shield (Anti-FOUC / Anti-FOUW)**:
-  - **Synchronous at `document_start`**: `src/content/early.ts` calls `applyShield()` + `ensurePreInjectCss()` with **zero storage awaits** so first paint is never a white flash window
-  - Shared helpers live in `src/content/instant-shield.ts` (`applyShield`, `removeShield`, `ensurePreInjectCss`, `removePreInjectCss`, `PRE_INJECT_CSS`; IDs `#udr-shield` / `#udr-preinject`)
+  - **Shared page policy** (`src/content/page-policy.ts`): pure decisions only
+    - `isThemeableDocument(doc, loc)` — contentType-first: HTML-family only when `contentType` is set; **pathname-only** media extension denylist when `contentType` is empty (query string ignored); protocol denylist
+    - `resolvePagePolicy(settings, url)` → `{ shouldApply, effective, excluded, per }` — single enable/exclude/per-site merge for early + main (`effective` = Settings after per-site merge)
+    - `onSettingsLoadFailure("early"|"main")` — early leaves optimistic shell; main aborts (asymmetric fail-safe; pure helper unit-tested without importing full `index.ts`)
+  - **Optimistic at `document_start`**: `src/content/early.ts` → `runEarlyBootstrap()` applies shield + pre-inject **before** any storage await on themeable HTML (avoids white first paint when the plugin is on)
+  - **Fast storage gate**: after optimistic paint, early bootstrap calls canonical `getSettings()` then `resolvePagePolicy(...).shouldApply`; if false, **removes** shield+preinject — do **not** wait for `document_idle` (infinite MJPEG streams may never idle)
+  - **Skip non-HTML / media documents**: raw image, video, PDF, and MJPEG/multipart never get the shield (`isThemeableDocument`)
+  - Shared helpers: `instant-shield.ts` (DOM inject/remove), `early-bootstrap.ts` (thin orchestration), `page-policy.ts` (policy)
   - Shield CSS uses **`filter: brightness(10%)`** (not invert): light pages go dark for FOUC protection; already-dark pages stay dark — invert would flash them white when detection/passive is wrong
   - Pre-inject sets dark `#1a1a1a` bg / `#e0e0e0` text (`PRE_INJECT_CSS` in `instant-shield.ts` is source of truth; `pre-inject.css` mirrors)
-  - **Settings gate tear-down, not first paint**: after settings resolve, main pipeline (`index.ts`) removes shield+preinject if disabled / excluded / passive-native-dark; otherwise keeps protection until algorithm handoff
-  - `removeShield()` is a **hard remove** of the `#udr-shield` style node (not a `style.opacity` fade on a non-rendered `<style>`)
+  - **Main pipeline** (`index.ts` @ `document_idle`) uses the same `isThemeableDocument` + `resolvePagePolicy(...).shouldApply` and aborts via `abortThemeArtifacts()` → `cleanupIfNeeded()` if gated (or storage fails); otherwise keeps protection until algorithm handoff / passive mode
+  - `shouldApply` is enable/exclude only — callers always pair it with `isThemeableDocument` (media/protocol is orthogonal)
+  - `removeShield()` is a **hard remove** of the shield style node including detection-alias ids (`_udr-shield-detection`, `_udr-shield-hidden`) — not a `style.opacity` fade on a non-rendered `<style>`
   - Shield is temporary dim only; replaced by real algorithms once ready; photon path also removes pre-inject before filter apply
 - **Shared CSS builder**: `src/content/style-template.ts` builds the injected CSS using brightness/contrast/etc.
 - **CSS Variable Hijacking**:

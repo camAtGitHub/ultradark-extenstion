@@ -4,6 +4,15 @@ import { debugSync } from "../utils/logger";
 export const SHIELD_ID = "udr-shield";
 export const PREINJECT_ID = "udr-preinject";
 
+/** Canonical id plus detection-window aliases used by index.ts (id rename). */
+export const SHIELD_LOOKUP_IDS = [
+  SHIELD_ID,
+  "_udr-shield-detection",
+  "_udr-shield-hidden",
+] as const;
+
+export const PREINJECT_LOOKUP_IDS = [PREINJECT_ID, "_udr-preinject-hidden"] as const;
+
 /**
  * FOUC shield dims the page instead of inverting it.
  *
@@ -22,12 +31,33 @@ body {
   color: #e0e0e0 !important;
 }`;
 
+function removeFirstByIds(ids: readonly string[]): HTMLElement | null {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.remove();
+      return el;
+    }
+  }
+  return null;
+}
+
+function findByIds(ids: readonly string[]): HTMLElement | null {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) {
+      return el;
+    }
+  }
+  return null;
+}
+
 /**
  * Instant dim shield to block white first-paint (FOUC).
  * Uses documentElement.prepend for earliest cascade participation.
  */
 export function applyShield(): boolean {
-  if (document.getElementById(SHIELD_ID)) {
+  if (findByIds(SHIELD_LOOKUP_IDS)) {
     debugSync("[UltraDark][Shield] Shield already active, skipping");
     return false;
   }
@@ -56,11 +86,13 @@ export function applyShield(): boolean {
  * Hard-remove the shield style node immediately.
  * Do NOT fade opacity on a non-rendered <style> — that does not animate page
  * filters and only delays handoff (broken Opt-7 pattern).
+ *
+ * Also removes detection-window alias ids so a late early-gate or abort
+ * during isAlreadyDarkTheme rename cannot leave a stuck dim.
  */
 export function removeShield(): boolean {
-  const shield = document.getElementById(SHIELD_ID);
+  const shield = removeFirstByIds(SHIELD_LOOKUP_IDS);
   if (shield) {
-    shield.remove();
     debugSync("[UltraDark][Shield] Shield removed, handover complete");
     return true;
   }
@@ -70,12 +102,16 @@ export function removeShield(): boolean {
 }
 
 export function isShieldActive(): boolean {
-  return Boolean(document.getElementById(SHIELD_ID));
+  return Boolean(findByIds(SHIELD_LOOKUP_IDS));
 }
 
 export function ensurePreInjectCss(): boolean {
-  const existing = document.getElementById(PREINJECT_ID) as HTMLStyleElement | null;
+  const existing = findByIds(PREINJECT_LOOKUP_IDS) as HTMLStyleElement | null;
   if (existing) {
+    // Restore canonical id if we found a detection alias
+    if (existing.id !== PREINJECT_ID) {
+      existing.id = PREINJECT_ID;
+    }
     if (!existing.isConnected) {
       (document.head || document.documentElement).prepend(existing);
       debugSync("[UltraDark][PreInject] Re-attached existing pre-inject style");
@@ -94,9 +130,8 @@ export function ensurePreInjectCss(): boolean {
 }
 
 export function removePreInjectCss(): boolean {
-  const preInjectTag = document.getElementById(PREINJECT_ID);
-  if (preInjectTag?.parentNode) {
-    preInjectTag.parentNode.removeChild(preInjectTag);
+  const preInjectTag = removeFirstByIds(PREINJECT_LOOKUP_IDS);
+  if (preInjectTag) {
     debugSync("[UltraDark][PreInject] Removed pre-inject CSS");
     return true;
   }
@@ -104,5 +139,5 @@ export function removePreInjectCss(): boolean {
 }
 
 export function isPreInjectApplied(): boolean {
-  return Boolean(document.getElementById(PREINJECT_ID));
+  return Boolean(findByIds(PREINJECT_LOOKUP_IDS));
 }

@@ -4,7 +4,6 @@ import WorkerUrl from "./optimizer-worker?worker&url";
 import type { Settings } from "../types/settings";
 import { DATA_ATTR_APPLIED } from "../utils/defaults";
 import { getSettings, setSettings } from "../utils/storage";
-import { urlExcluded } from "../utils/regex";
 import { isAlreadyDarkTheme } from "../utils/dark-detection";
 import { debugSync, initDebugCache, updateDebugCache } from "../utils/logger";
 import {
@@ -30,6 +29,7 @@ import {
   ensurePreInjectCss,
   removePreInjectCss,
 } from "./instant-shield";
+import { isThemeableDocument, onSettingsLoadFailure, resolvePagePolicy } from "./page-policy";
 
 let worker: Worker | null = null;
 let applied = false;
@@ -155,30 +155,12 @@ function reapplySliderSettings(settings: Settings): void {
 }
 
 /**
- * Merge global settings with per-site overrides for the current URL.
+ * Abort theming for this document (plan vocabulary for gate sites).
+ * Delegates to cleanupIfNeeded: full theme off when applied, FOUC shell +
+ * passive chrome always stripped (idempotent).
  */
-function effectiveSettingsFrom(
-  base: Settings,
-  url: string
-): {
-  use: Settings;
-  excluded: boolean;
-  per: Settings["perSite"][string];
-} {
-  const origin = new URL(url).origin;
-  const per = base.perSite[origin] || {};
-  const excluded = per.exclude === true || urlExcluded(url, base.excludeRegex);
-
-  const use: Settings = {
-    ...base,
-    ...(per.override || {}),
-  };
-
-  if (typeof per.enabled === "boolean") {
-    use.enabled = per.enabled;
-  }
-
-  return { use, excluded, per };
+function abortThemeArtifacts(): void {
+  cleanupIfNeeded();
 }
 
 /**
@@ -188,23 +170,38 @@ function effectiveSettingsFrom(
 async function handleSettingsUpdated(): Promise<void> {
   debugSync("[UltraDark] Handling settings-updated message");
 
-  const s = await getCachedSettings();
-  const { use, excluded } = effectiveSettingsFrom(s, location.href);
+  if (!isThemeableDocument()) {
+    debugSync("[UltraDark] Settings update: non-HTML/media document — cleaning up");
+    abortThemeArtifacts();
+    return;
+  }
 
-  // Same disable/exclude gates as tick() (global enabled + exclude list)
-  if (!s.enabled || excluded) {
+  let s: Settings;
+  try {
+    s = await getCachedSettings();
+  } catch (err) {
+    // Fail-safe: main aborts when policy unknown (see onSettingsLoadFailure("main")).
+    // Not unit-imported via full index.ts (worker side effects); pure helper is tested.
+    if (onSettingsLoadFailure("main") === "abort") {
+      debugSync("[UltraDark] Settings update: storage failed — aborting theme", err);
+      abortThemeArtifacts();
+    }
+    return;
+  }
+
+  const { effective, shouldApply } = resolvePagePolicy(s, location.href);
+
+  if (!shouldApply) {
     debugSync("[UltraDark] Settings update: disabled or excluded — cleaning up");
-    removeShield();
-    removePreInjectCss();
-    cleanupIfNeeded();
+    abortThemeArtifacts();
     return;
   }
 
   // Fast path: theme already live on this mode — only refresh slider CSS.
   // Avoids detectFramework()/passive early-return that false-positives after
   // our own color-scheme: dark injections (oklch/perceptual/chroma).
-  if (applied && currentMode === use.mode) {
-    reapplySliderSettings(use);
+  if (applied && currentMode === effective.mode) {
+    reapplySliderSettings(effective);
     return;
   }
 
@@ -561,21 +558,40 @@ function scheduleDarkRecheck(): void {
 async function tick(): Promise<void> {
   debugSync("[UltraDark] ========== TICK START ==========");
 
-  // OPTIMIZATION 10: Fast path with cached settings
-  const s = await getCachedSettings();
-  const url = location.href;
-  const { use, excluded, per } = effectiveSettingsFrom(s, url);
-
-  // Early exit if disabled or excluded — tear down optimistic early shield
-  if (!s.enabled || excluded) {
-    debugSync("[UltraDark] Skipping: Disabled or Excluded");
-    removeShield();
-    removePreInjectCss();
-    cleanupIfNeeded();
+  // Never theme raw media / non-HTML documents (MJPEG streams, image docs, etc.).
+  // early.ts already skips these; also strip any leftover shield if present.
+  if (!isThemeableDocument()) {
+    debugSync("[UltraDark] Skipping: non-HTML/media document");
+    abortThemeArtifacts();
     return;
   }
 
-  debugSync("[UltraDark] Settings Loaded. Enabled:", use.enabled);
+  // OPTIMIZATION 10: Fast path with cached settings
+  let s: Settings;
+  try {
+    s = await getCachedSettings();
+  } catch (err) {
+    // Fail-safe: main aborts when policy unknown (see onSettingsLoadFailure("main")).
+    // Prefer tear-down over stuck dim. Pure decision tested without importing index.
+    if (onSettingsLoadFailure("main") === "abort") {
+      debugSync("[UltraDark] Skipping: storage unavailable — aborting FOUC shell", err);
+      abortThemeArtifacts();
+    }
+    return;
+  }
+
+  const url = location.href;
+  const { effective, per, shouldApply } = resolvePagePolicy(s, url);
+
+  // Early exit if effectively disabled or excluded — tear down optimistic early shield.
+  // shouldApply is effective.enabled && !excluded (per-site override included).
+  if (!shouldApply) {
+    debugSync("[UltraDark] Skipping: Disabled or Excluded");
+    abortThemeArtifacts();
+    return;
+  }
+
+  debugSync("[UltraDark] Settings Loaded. Enabled:", effective.enabled);
 
   // Initialize debug cache only if needed (lazy)
   if (!debugCacheInitialized) {
@@ -583,7 +599,7 @@ async function tick(): Promise<void> {
     debugCacheInitialized = true;
   }
 
-  const shouldDetectDark = use.skipDarkSites && !per.forceDarkMode;
+  const shouldDetectDark = effective.skipDarkSites && !per.forceDarkMode;
 
   if (shouldDetectDark && isDocumentBodyReady()) {
     debugSync("[UltraDark] Running Early Detection (Body Ready)...");
@@ -658,7 +674,7 @@ async function tick(): Promise<void> {
     }
   }
 
-  debugSync("[UltraDark] Proceeding with Dark Mode Application. Mode:", use.mode);
+  debugSync("[UltraDark] Proceeding with Dark Mode Application. Mode:", effective.mode);
 
   // Only hand off to passive/native dark when we have NOT already applied UltraDark.
   // Once applied, algorithms may inject color-scheme: dark / data-theme attrs that
@@ -675,7 +691,7 @@ async function tick(): Promise<void> {
   }
 
   ensurePreInjectCss();
-  applyCss(use);
+  applyCss(effective);
 
   // APPROACH B: Schedule a deferred re-check at window.onload as a safety net.
   // If the 500ms wait above wasn't enough (slow connection, large stylesheets),
@@ -692,13 +708,13 @@ async function tick(): Promise<void> {
     "perceptual-remap",
     "chroma-semantic",
   ]);
-  if (shouldDetectDark && !modesWithInternalDarkDetection.has(use.mode)) {
+  if (shouldDetectDark && !modesWithInternalDarkDetection.has(effective.mode)) {
     scheduleDarkRecheck();
   }
 
-  if (use.optimizerEnabled) {
+  if (effective.optimizerEnabled) {
     try {
-      await startOptimizerIfEnabled(use);
+      await startOptimizerIfEnabled(effective);
     } catch (error) {
       console.error("[UltraDark] Optimizer error:", error);
     }
@@ -708,11 +724,17 @@ async function tick(): Promise<void> {
 function cleanupIfNeeded(): void {
   if (applied) {
     removeCss();
-  } else {
-    // Optimistic early bootstrap may have left shield/preinject without applied flag
-    removePreInjectCss();
-    removeShield();
   }
+  // Always strip FOUC shell (idempotent). removeCss already does this when
+  // applied, but keep unconditional removes so abort never depends on order.
+  removePreInjectCss();
+  removeShield();
+  // Passive chrome can exist without applied===true (early passive path).
+  const passiveStyle = document.getElementById("udr-passive-style");
+  if (passiveStyle) {
+    passiveStyle.remove();
+  }
+  document.documentElement.removeAttribute("data-udr-state");
   stopObserverForSpa();
   worker?.terminate();
   worker = null;
@@ -726,6 +748,7 @@ browser.runtime.onMessage.addListener((msg) => {
     // Fast path when theme already applied; full tick for mode/enable changes
     handleSettingsUpdated().catch((err) => {
       console.error("[UltraDark] settings-updated handler failed:", err);
+      abortThemeArtifacts();
     });
   } else if (msg?.type === "udr:debug-mode-changed") {
     updateDebugCache(msg.enabled);
@@ -736,6 +759,11 @@ browser.runtime.onMessage.addListener((msg) => {
 });
 
 (async function init() {
-  await tick();
-  startObserverForSpa();
+  try {
+    await tick();
+    startObserverForSpa();
+  } catch (err) {
+    console.error("[UltraDark] init failed:", err);
+    abortThemeArtifacts();
+  }
 })();

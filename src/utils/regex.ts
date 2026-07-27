@@ -45,10 +45,15 @@ export function compileRegexList(patterns: string[]): RegExp[] {
   return getCompiledRegexList(patterns);
 }
 
-export function urlExcluded(url: string, patterns: string[]) {
+export function urlExcluded(url: string, patterns: string[]): boolean {
   const list = getCompiledRegexList(patterns); // Now cached
   const str = url;
-  return list.some((re) => re.test(str));
+  // Reset lastIndex: cached RegExp with /g (or /y) advances lastIndex on
+  // re.test(), so a second evaluation of the same URL would incorrectly miss.
+  return list.some((re) => {
+    re.lastIndex = 0;
+    return re.test(str);
+  });
 }
 
 // Export for settings changes to invalidate cache
