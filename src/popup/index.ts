@@ -107,8 +107,12 @@ async function init(): Promise<void> {
     updateSliderBackground(grayscale, st.grayscale, 0, 100);
     updateSliderBackground(blueShift, st.blueShift, 0, 100);
 
-    // Disable contrast slider when optimizer is enabled
-    updateContrastSliderState(st.optimizerEnabled);
+    // Picture-balance may nudge sliders later; keep brightness/contrast editable.
+    contrast.disabled = false;
+    contrast.title = st.optimizerEnabled
+      ? "Picture balance may nudge this; your value still wins until next analyze"
+      : "";
+    contrast.closest(".slider-row")?.classList.remove("disabled");
   }
 
   function updateSliderBackground(
@@ -187,35 +191,18 @@ async function init(): Promise<void> {
     };
   }
 
-  function updateContrastSliderState(optimizerEnabled: boolean): void {
-    const contrastSliderRow = contrast.closest(".slider-row") as HTMLElement;
-    if (optimizerEnabled) {
-      contrast.disabled = true;
-      contrast.title = "Disabled: Optimizer controls contrast automatically";
-      contrast.setAttribute("aria-label", "Contrast slider (disabled - optimizer active)");
-      contrastSliderRow?.classList.add("disabled");
-    } else {
-      contrast.disabled = false;
-      contrast.title = "";
-      contrast.removeAttribute("aria-label");
-      contrastSliderRow?.classList.remove("disabled");
-    }
-  }
-
   optimizer.onchange = skipDark.onchange = async () => {
     s.optimizerEnabled = optimizer.checked;
     s.skipDarkSites = skipDark.checked;
-
-    // Update contrast slider state when optimizer toggle changes
-    updateContrastSliderState(s.optimizerEnabled);
+    // Sliders stay editable; reflect() only updates optional title hint.
+    reflect(s);
 
     await setSettings(s);
     const [tab] = await browser.tabs.query({
       active: true,
       currentWindow: true,
     });
-    if (tab?.id)
-      browser.tabs.sendMessage(tab.id, { type: "udr:settings-updated" }).catch(() => {});
+    if (tab?.id) browser.tabs.sendMessage(tab.id, { type: "udr:settings-updated" }).catch(() => {});
   };
 
   bindRange(brightness, "brightness", briV, 50, 120);

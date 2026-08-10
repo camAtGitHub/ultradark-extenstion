@@ -25,7 +25,8 @@ export const DEFAULTS: Settings = {
   sepia: 0,
   grayscale: 0,
   blueShift: 0,
-  optimizerEnabled: true,
+  // Picture-balance optimizer (brightness+contrast); default off so sliders stay user-owned.
+  optimizerEnabled: false,
   skipDarkSites: true,
   perSite: {},
   excludeRegex: [],

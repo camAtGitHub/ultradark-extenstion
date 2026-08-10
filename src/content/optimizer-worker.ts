@@ -1,6 +1,11 @@
 // src/content/optimizer-worker.ts
-// Offloads contrast analysis & simple WCAG-driven adjustment
+// Offloads fg/bg sampling metrics → picture-balance (brightness + contrast).
 import type { OptimizerSample, OptimizerResult } from "../types/settings";
+import {
+  median,
+  suggestPictureBalance,
+  type PictureBalanceMetrics,
+} from "../utils/picture-balance";
 
 interface CanvasContext {
   fillStyle: string;
@@ -12,9 +17,6 @@ interface GlobalWithCanvas {
 
 // Debug mode is passed from the content script via message
 let debugMode = false;
-
-// Base contrast percentage used as starting point for adjustments
-const BASE_CONTRAST_PERCENTAGE = 110;
 
 // Worker-safe debug logging - sends messages back to content script
 function debugLog(...args: unknown[]): void {
@@ -55,7 +57,6 @@ function parseColor(c: string): [number, number, number] | null {
   }
 
   // Try hex format (#rgb or #rrggbb)
-  // Matches hex colors: #abc or #aabbcc
   const HEX_COLOR_REGEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
   const hexMatch = v.match(HEX_COLOR_REGEX);
   if (hexMatch) {
@@ -63,12 +64,10 @@ function parseColor(c: string): [number, number, number] | null {
     let r: number, g: number, b: number;
 
     if (hex.length === 3) {
-      // Short hex format: #rgb -> expand each digit: #abc -> #aabbcc
       r = parseInt(hex.charAt(0).repeat(2), 16);
       g = parseInt(hex.charAt(1).repeat(2), 16);
       b = parseInt(hex.charAt(2).repeat(2), 16);
     } else {
-      // Full hex format: #rrggbb
       r = parseInt(hex.substring(0, 2), 16);
       g = parseInt(hex.substring(2, 4), 16);
       b = parseInt(hex.substring(4, 6), 16);
@@ -83,7 +82,7 @@ function parseColor(c: string): [number, number, number] | null {
   return null;
 }
 
-function relLuminance([r, g, b]: [number, number, number]) {
+function relLuminance([r, g, b]: [number, number, number]): number {
   const srgb = [r, g, b]
     .map((v) => v / 255)
     .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
@@ -92,7 +91,7 @@ function relLuminance([r, g, b]: [number, number, number]) {
   return luminance;
 }
 
-function contrastRatio(fg: [number, number, number], bg: [number, number, number]) {
+function contrastRatio(fg: [number, number, number], bg: [number, number, number]): number {
   const L1 = relLuminance(fg);
   const L2 = relLuminance(bg);
   const light = Math.max(L1, L2);
@@ -112,10 +111,12 @@ function contrastRatio(fg: [number, number, number], bg: [number, number, number
 }
 
 onmessage = (ev: MessageEvent) => {
-  const { type, samples, debug } = ev.data as {
+  const { type, samples, debug, brightness, contrast } = ev.data as {
     type: string;
     samples?: OptimizerSample[];
     debug?: boolean;
+    brightness?: number;
+    contrast?: number;
   };
 
   // Handle debug mode updates
@@ -130,11 +131,23 @@ onmessage = (ev: MessageEvent) => {
     return;
   }
 
-  debugLog("[Optimizer] ═══════════════════════════════════════════════════════");
-  debugLog("[Optimizer] Starting contrast analysis with", samples.length, "samples");
+  const currentBrightness = typeof brightness === "number" ? brightness : 100;
+  const currentContrast = typeof contrast === "number" ? contrast : 105;
 
-  // Compute median contrast; if < 4.5, suggest raising overall contrast %
+  debugLog("[Optimizer] ═══════════════════════════════════════════════════════");
+  debugLog(
+    "[Optimizer] Starting picture-balance analysis with",
+    samples.length,
+    "samples; current B/C:",
+    currentBrightness,
+    "/",
+    currentContrast
+  );
+
   const ratios: number[] = [];
+  const bgLs: number[] = [];
+  const fgLs: number[] = [];
+
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
     debugLog("[Optimizer] Sample", i + 1, "/", samples.length, "- FG:", s.fg, "BG:", s.bg);
@@ -144,8 +157,12 @@ onmessage = (ev: MessageEvent) => {
       debugLog("[Optimizer] Skipping sample", i + 1, "- failed to parse colors");
       continue;
     }
+    const fgL = relLuminance(fg);
+    const bgL = relLuminance(bg);
     const ratio = contrastRatio(fg, bg);
     ratios.push(ratio);
+    fgLs.push(fgL);
+    bgLs.push(bgL);
   }
 
   if (ratios.length === 0) {
@@ -155,47 +172,31 @@ onmessage = (ev: MessageEvent) => {
 
   debugLog("[Optimizer] Successfully analyzed", ratios.length, "samples out of", samples.length);
 
-  ratios.sort((a, b) => a - b);
-  const median = ratios[Math.floor(ratios.length / 2)];
-  const min = ratios[0];
-  const max = ratios[ratios.length - 1];
-  const avg = ratios.reduce((sum, r) => sum + r, 0) / ratios.length;
+  const metrics: PictureBalanceMetrics = {
+    medianContrast: median(ratios),
+    medianBgL: median(bgLs),
+    medianFgL: median(fgLs),
+  };
 
-  debugLog("[Optimizer] Contrast statistics:");
-  debugLog("[Optimizer]   - Min:", min.toFixed(2));
-  debugLog("[Optimizer]   - Max:", max.toFixed(2));
-  debugLog("[Optimizer]   - Median:", median.toFixed(2));
-  debugLog("[Optimizer]   - Average:", avg.toFixed(2));
-  debugLog("[Optimizer]   - All ratios:", ratios.map((r) => r.toFixed(2)).join(", "));
+  debugLog("[Optimizer] Metrics:");
+  debugLog("[Optimizer]   - medianContrast:", metrics.medianContrast.toFixed(2));
+  debugLog("[Optimizer]   - medianBgL:", metrics.medianBgL.toFixed(4));
+  debugLog("[Optimizer]   - medianFgL:", metrics.medianFgL.toFixed(4));
 
-  let suggested: number | null = null;
-  let reason = "";
+  const res: OptimizerResult = suggestPictureBalance(metrics, {
+    brightness: currentBrightness,
+    contrast: currentContrast,
+  });
 
-  if (median < 4.5) {
-    // naive mapping: for each 0.5 below 4.5, add +10% contrast (cap done in content)
-    const deficit = 4.5 - median;
-    suggested = Math.round(BASE_CONTRAST_PERCENTAGE + (deficit / 0.5) * 10);
-    reason = `Median contrast ${median.toFixed(2)} is below WCAG AA threshold (4.5). Deficit: ${deficit.toFixed(2)}. Suggesting +${suggested - BASE_CONTRAST_PERCENTAGE}% increase to base ${BASE_CONTRAST_PERCENTAGE}%.`;
-    debugLog("[Optimizer] ⚠️ LOW CONTRAST DETECTED");
-    debugLog("[Optimizer]   -", reason);
-  } else if (median > 9) {
-    // extreme contrast, ease down a little to avoid harshness
-    suggested = 100;
-    reason = `Median contrast ${median.toFixed(2)} is very high (>9), which may cause harshness. Suggesting to reduce to 100% (neutral).`;
-    debugLog("[Optimizer] ⚠️ EXTREMELY HIGH CONTRAST DETECTED");
-    debugLog("[Optimizer]   -", reason);
-  } else {
-    suggested = BASE_CONTRAST_PERCENTAGE;
-    reason = `Median contrast ${median.toFixed(2)} is within acceptable range (4.5-9). Using default ${BASE_CONTRAST_PERCENTAGE}%.`;
-    debugLog("[Optimizer] ✓ CONTRAST IS ACCEPTABLE");
-    debugLog("[Optimizer]   -", reason);
-  }
-
-  debugLog("[Optimizer] Final decision: Suggest contrast =", suggested + "%");
+  debugLog(
+    "[Optimizer] Final decision: brightness =",
+    res.suggestedBrightness + "%",
+    "contrast =",
+    res.suggestedContrast + "%"
+  );
   debugLog("[Optimizer] Sending result back to content script...");
   debugLog("[Optimizer] ═══════════════════════════════════════════════════════");
 
-  const res: OptimizerResult = { suggestedContrast: suggested ?? BASE_CONTRAST_PERCENTAGE };
   postMessage(res);
   debugLog("[Optimizer] Result message posted successfully");
 };

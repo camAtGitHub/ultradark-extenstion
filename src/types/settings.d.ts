@@ -1,8 +1,4 @@
-export type Mode =
-  | "photon-inverter"
-  | "dom-walker"
-  | "chroma-semantic"
-  | "auto";
+export type Mode = "photon-inverter" | "dom-walker" | "chroma-semantic" | "auto";
 
 export interface Schedule {
   enabled: boolean;
@@ -59,5 +55,6 @@ export interface OptimizerSample {
 }
 
 export interface OptimizerResult {
-  suggestedContrast: number; // 50..200
+  suggestedBrightness: number; // e.g. 80–120
+  suggestedContrast: number; // 50–200
 }

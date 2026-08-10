@@ -136,7 +136,7 @@ describe("Reset Site to Defaults", () => {
     expect(DEFAULTS.blueShift).toBe(0);
     expect(DEFAULTS.mode).toBe("dom-walker");
     expect(DEFAULTS.enabled).toBe(true);
-    expect(DEFAULTS.optimizerEnabled).toBe(true);
+    expect(DEFAULTS.optimizerEnabled).toBe(false);
     expect(DEFAULTS.skipDarkSites).toBe(true);
   });
 

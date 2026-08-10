@@ -456,6 +456,7 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
     worker.onmessage = (ev) => {
       const data = ev.data as {
         type?: string;
+        suggestedBrightness?: number;
         suggestedContrast?: number;
         message?: unknown[];
       };
@@ -465,44 +466,45 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
         return;
       }
 
-      const { suggestedContrast } = data;
-      if (typeof suggestedContrast === "number") {
-        debugSync("[UltraDark][Optimizer] Suggestion:", suggestedContrast + "%");
-        const tag = document.getElementById("udr-style");
-        if (tag) {
-          const bounded = Math.min(200, Math.max(50, suggestedContrast));
-          if (bounded !== s.contrast) {
-            const next = { ...s, contrast: bounded };
-            applyCss(next);
-            (async () => {
-              try {
-                const currentSettings = await getSettings();
-                // Dual-read legacy+canonical; migrate contrast write to canonical key
-                const looked = lookupSiteOverride(currentSettings.perSite, location.href);
-                if (looked.per?.override?.contrast !== undefined) {
-                  writeSiteOverride(
-                    currentSettings.perSite,
-                    location.href,
-                    {
-                      ...looked.per,
-                      override: {
-                        ...(looked.per.override || {}),
-                        contrast: bounded,
-                      },
-                    },
-                    false
-                  );
-                } else {
-                  currentSettings.contrast = bounded;
-                }
-                await setSettings(currentSettings);
-              } catch (error) {
-                console.error("[UltraDark] Failed to update settings:", error);
-              }
-            })();
-          }
-        }
+      const { suggestedBrightness, suggestedContrast } = data;
+      if (typeof suggestedBrightness !== "number" || typeof suggestedContrast !== "number") {
+        return;
       }
+
+      // Clamp to slider ranges (defense in depth; pure util already clamps).
+      const nextBrightness = Math.min(120, Math.max(50, Math.round(suggestedBrightness)));
+      const nextContrast = Math.min(200, Math.max(50, Math.round(suggestedContrast)));
+
+      debugSync(
+        "[UltraDark][Optimizer] Picture balance:",
+        nextBrightness + "% brightness,",
+        nextContrast + "% contrast"
+      );
+
+      // Ignore no-op / sub-threshold nudges so we do not thrash storage.
+      const briChanged = nextBrightness !== s.brightness;
+      const conChanged = nextContrast !== s.contrast;
+      if (!briChanged && !conChanged) {
+        return;
+      }
+
+      if (!applied) {
+        return;
+      }
+
+      const next: Settings = {
+        ...s,
+        brightness: nextBrightness,
+        contrast: nextContrast,
+      };
+      // Keep filter CSS live without cold tick / mode teardown.
+      reapplySliderSettings(next);
+      s.brightness = nextBrightness;
+      s.contrast = nextContrast;
+
+      // Debounced persist: one write after a short settle (single-run analyze
+      // still benefits if message storms; avoids every tiny intermediate nudge).
+      scheduleOptimizerPersist(nextBrightness, nextContrast);
     };
 
     worker.onerror = (err) => console.error("[UltraDark] Worker error:", err);
@@ -514,11 +516,64 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
     // Deferred sampling with batched reads and reduced sample size
     const samples = await collectContrastSamples();
     if (samples.length > 0) {
-      worker.postMessage({ type: "analyze", samples });
+      worker.postMessage({
+        type: "analyze",
+        samples,
+        brightness: s.brightness,
+        contrast: s.contrast,
+      });
     }
   } catch (e) {
     console.warn("[Optimizer] Worker failed", e);
     workerInitPromise = null;
+  }
+}
+
+/** Debounce storage writes from picture-balance so rapid results do not spam sync. */
+let optimizerPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleOptimizerPersist(brightness: number, contrast: number): void {
+  if (optimizerPersistTimer !== null) {
+    clearTimeout(optimizerPersistTimer);
+  }
+  optimizerPersistTimer = setTimeout(() => {
+    optimizerPersistTimer = null;
+    void persistOptimizerSliders(brightness, contrast);
+  }, 400);
+}
+
+async function persistOptimizerSliders(brightness: number, contrast: number): Promise<void> {
+  try {
+    const currentSettings = await getSettings();
+    // Dual-read legacy+canonical; if site already overrides brightness or contrast,
+    // write both there; else update global sliders.
+    const looked = lookupSiteOverride(currentSettings.perSite, location.href);
+    const ov = looked.per?.override;
+    const hasSiteSlider =
+      ov !== undefined && (ov.contrast !== undefined || ov.brightness !== undefined);
+
+    if (hasSiteSlider && looked.per) {
+      writeSiteOverride(
+        currentSettings.perSite,
+        location.href,
+        {
+          ...looked.per,
+          override: {
+            ...(looked.per.override || {}),
+            brightness,
+            contrast,
+          },
+        },
+        false
+      );
+    } else {
+      currentSettings.brightness = brightness;
+      currentSettings.contrast = contrast;
+    }
+    await setSettings(currentSettings);
+    invalidateSettingsCache();
+  } catch (error) {
+    console.error("[UltraDark] Failed to update settings from optimizer:", error);
   }
 }
 
