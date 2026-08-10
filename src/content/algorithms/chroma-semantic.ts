@@ -56,7 +56,7 @@ const DIAG_SCRIPT_ID = "udr-chroma-diag-bridge" as const;
  * Level 0 = deepest (canvas), Level 6 = highest (tooltips)
  */
 const BACKGROUND_PALETTE = [
-  "#0d0d0d", // Level 0: AMOLED true black (used when amoled=true)
+  "#0d0d0d", // Level 0: true black (reserved; v3 uses level 1+ as base)
   "#121212", // Level 1: Page canvas
   "#1a1a1a", // Level 2: Primary surfaces
   "#222222", // Level 3: Cards, sections
@@ -310,7 +310,8 @@ function hijackCSSVariables(settings: Settings): boolean {
 
   // Calculate warmth-adjusted palette
   const warmth = settings.sepia || 0; // Use sepia slider for warmth
-  const baseBg = settings.amoled ? BACKGROUND_PALETTE[0] : BACKGROUND_PALETTE[1];
+  // Non-AMOLED palette (AMOLED removed in v3 Phase 1).
+  const baseBg = BACKGROUND_PALETTE[1];
   const adjustedBg = applyWarmth(baseBg, warmth);
   const adjustedSurface = applyWarmth(BACKGROUND_PALETTE[2], warmth);
   const adjustedCard = applyWarmth(BACKGROUND_PALETTE[3], warmth);
@@ -534,8 +535,8 @@ function getElevationLevel(role: SemanticRole, depth: number, settings: Settings
   const intensity = (settings.contrast - 50) / 100; // 0 at 50%, 1 at 150%
   const adjustedBonus = Math.round(depthBonus * intensity);
 
-  // AMOLED mode starts at level 0
-  const minLevel = settings.amoled ? 0 : 1;
+  // Non-AMOLED palette starts at level 1 (AMOLED removed in v3 Phase 1).
+  const minLevel = 1;
 
   return Math.min(Math.max(baseLevel + adjustedBonus, minLevel), BACKGROUND_PALETTE.length - 1);
 }
@@ -1132,7 +1133,8 @@ export function applyChromaSemantic(settings: Settings): void {
  */
 function applyBaseStyles(settings: Settings): void {
   const warmth = settings.sepia || 0;
-  const baseBg = settings.amoled ? BACKGROUND_PALETTE[0] : BACKGROUND_PALETTE[1];
+  // Non-AMOLED palette (AMOLED removed in v3 Phase 1).
+  const baseBg = BACKGROUND_PALETTE[1];
   const adjustedBg = applyWarmth(baseBg, warmth);
 
   let style = document.getElementById(STYLE_IDS.baseStyles) as HTMLStyleElement | null;
@@ -1236,7 +1238,6 @@ if (typeof window !== "undefined") {
           globalSettings: {
             enabled: settings.enabled,
             mode: settings.mode,
-            amoled: settings.amoled,
             brightness: settings.brightness,
             contrast: settings.contrast,
             optimizerEnabled: settings.optimizerEnabled,

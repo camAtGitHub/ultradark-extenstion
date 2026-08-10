@@ -14,7 +14,7 @@ export function ensureStyleTag(): HTMLStyleElement {
 /**
  * OPTIMIZATION 11: CSS Containment for Style Isolation
  *
- * Generates CSS for Static/Dynamic modes + AMOLED & image fixes using CSS variables.
+ * Generates CSS for Static/Dynamic modes & image fixes using CSS variables.
  * Includes performance optimizations via CSS containment and GPU compositing hints.
  */
 export function buildCss(vars: {
@@ -23,10 +23,9 @@ export function buildCss(vars: {
   sepia: number; // %
   grayscale: number; // %
   hueRotateDeg: number;
-  amoled: boolean;
   invert: boolean;
-}) {
-  const { brightness, contrast, sepia, grayscale, hueRotateDeg, amoled, invert } = vars;
+}): string {
+  const { brightness, contrast, sepia, grayscale, hueRotateDeg, invert } = vars;
 
   const adjustment = `brightness(${brightness}%) contrast(${contrast}%) sepia(${sepia}%) grayscale(${grayscale}%) hue-rotate(${hueRotateDeg}deg)`;
   const filter = invert ? `invert(1) hue-rotate(180deg) ${adjustment}` : adjustment;
@@ -64,17 +63,6 @@ html[udr-applied="true"] canvas {
   will-change: filter;
 }
 `;
-
-  // AMOLED: force #000 backgrounds
-  const amoledCss = amoled
-    ? `
-html[udr-applied="true"], 
-html[udr-applied="true"] body,
-html[udr-applied="true"] *:not(img):not(video):not(canvas):not(svg):not([data-udr-skip]) {
-  background-color: #000 !important;
-  background-image: none !important;
-}`
-    : "";
 
   const mediaReinvert = invert
     ? `
@@ -119,7 +107,6 @@ ${containmentRules}
 ${gpuHints}
 ${backgroundFix}
 ${mediaReinvert}
-${amoledCss}
 
 /* Prevent double-inverting extension UIs and iframes */
 html[udr-applied="true"] iframe,

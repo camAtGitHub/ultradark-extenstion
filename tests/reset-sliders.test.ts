@@ -92,7 +92,6 @@ describe("Reset Sliders", () => {
     const settings = {
       enabled: true,
       mode: "surgeon" as const,
-      amoled: true,
       optimizerEnabled: false,
       skipDarkSites: true,
       brightness: 120,
@@ -133,7 +132,6 @@ describe("Reset Sliders", () => {
     // Verify other settings remain unchanged
     expect(settings.enabled).toBe(true);
     expect(settings.mode).toBe("surgeon");
-    expect(settings.amoled).toBe(true);
     expect(settings.optimizerEnabled).toBe(false);
     expect(settings.skipDarkSites).toBe(true);
     expect(settings.perSite["https://example.com"]).toEqual({ enabled: true });

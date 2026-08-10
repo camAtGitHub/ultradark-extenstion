@@ -1,7 +1,7 @@
 // src/popup/index.ts
-import type { Settings } from "../types/settings";
+import type { Mode, Settings } from "../types/settings";
 import { getSettings, setSettings } from "../utils/storage";
-import { DEFAULTS } from "../utils/defaults";
+import { DEFAULTS, normalizeMode } from "../utils/defaults";
 
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
 const $$ = (sel: string) => document.querySelectorAll(sel);
@@ -42,7 +42,6 @@ async function init(): Promise<void> {
   const s = await getSettings();
   // Bind controls
   const toggle = $("#toggle") as HTMLInputElement;
-  const amoled = $("#amoled") as HTMLInputElement;
   const optimizer = $("#optimizer") as HTMLInputElement;
   const skipDark = $("#skipDark") as HTMLInputElement;
   const modeButtons = $$(".mode-btn");
@@ -61,7 +60,6 @@ async function init(): Promise<void> {
 
   function reflect(st: Settings): void {
     toggle.checked = st.enabled;
-    amoled.checked = st.amoled;
     optimizer.checked = st.optimizerEnabled;
     skipDark.checked = st.skipDarkSites;
 
@@ -143,8 +141,9 @@ async function init(): Promise<void> {
   // Mode button click handler
   modeButtons.forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const mode = (btn as HTMLElement).dataset.mode as Settings["mode"];
-      if (mode && mode !== s.mode) {
+      const raw = (btn as HTMLElement).dataset.mode;
+      const mode: Mode = normalizeMode(raw);
+      if (mode !== s.mode) {
         s.mode = mode;
         reflect(s);
         await setSettings(s);
@@ -203,25 +202,21 @@ async function init(): Promise<void> {
     }
   }
 
-  amoled.onchange =
-    optimizer.onchange =
-    skipDark.onchange =
-      async () => {
-        s.amoled = amoled.checked;
-        s.optimizerEnabled = optimizer.checked;
-        s.skipDarkSites = skipDark.checked;
+  optimizer.onchange = skipDark.onchange = async () => {
+    s.optimizerEnabled = optimizer.checked;
+    s.skipDarkSites = skipDark.checked;
 
-        // Update contrast slider state when optimizer toggle changes
-        updateContrastSliderState(s.optimizerEnabled);
+    // Update contrast slider state when optimizer toggle changes
+    updateContrastSliderState(s.optimizerEnabled);
 
-        await setSettings(s);
-        const [tab] = await browser.tabs.query({
-          active: true,
-          currentWindow: true,
-        });
-        if (tab?.id)
-          browser.tabs.sendMessage(tab.id, { type: "udr:settings-updated" }).catch(() => {});
-      };
+    await setSettings(s);
+    const [tab] = await browser.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+    if (tab?.id)
+      browser.tabs.sendMessage(tab.id, { type: "udr:settings-updated" }).catch(() => {});
+  };
 
   bindRange(brightness, "brightness", briV, 50, 120);
   bindRange(contrast, "contrast", conV, 50, 200);

@@ -169,7 +169,6 @@ describe("Reset Sliders - Storage Persistence", () => {
     const settings = {
       enabled: true,
       mode: "photon-inverter" as const,
-      amoled: true,
       skipDarkSites: false,
       brightness: 120,
       contrast: 150,
@@ -206,7 +205,6 @@ describe("Reset Sliders - Storage Persistence", () => {
     // Verify other settings unchanged
     expect(settings.enabled).toBe(true);
     expect(settings.mode).toBe("photon-inverter");
-    expect(settings.amoled).toBe(true);
     expect(settings.skipDarkSites).toBe(false);
     expect(settings.perSite).toEqual({ "https://example.com": { enabled: true } });
   });

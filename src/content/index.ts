@@ -14,8 +14,6 @@ import {
 import { detectFramework } from "../utils/native-dark";
 import { applyChromaSemantic, resetChromaSemantic } from "./algorithms/chroma-semantic";
 import { applyDomWalker, resetDomWalker } from "./algorithms/dom-walker";
-import { applyOklchCascade, resetOklchCascade } from "./algorithms/oklch-cascade";
-import { applyPerceptualRemap, resetPerceptualRemap } from "./algorithms/perceptual-remap";
 import { buildCss, ensureStyleTag } from "./style-template";
 import {
   waitForDocumentReady,
@@ -113,9 +111,9 @@ function hueRotateFromBlueShift(blueShift: number): number {
  * Apply the user's slider preferences as a CSS filter chain on <html>.
  *
  * This covers brightness, contrast, sepia, grayscale, and blueShift for
- * ALL modes. The CSS-based algorithms (oklch-cascade, perceptual-remap,
- * chroma-semantic) intentionally do NOT re-apply these values internally —
- * this function is the single source of truth for user filter preferences.
+ * ALL modes. Non-photon algorithms intentionally do NOT re-apply these
+ * values internally — this function is the single source of truth for
+ * user filter preferences.
  *
  * For photon-inverter: invert:true adds the full inversion chain.
  * For all others:      invert:false applies adjustments only.
@@ -129,7 +127,6 @@ function applyFilterCss(settings: Settings): void {
     sepia: settings.sepia,
     grayscale: settings.grayscale,
     hueRotateDeg: hueRotateFromBlueShift(settings.blueShift),
-    amoled: settings.amoled,
     invert: settings.mode === "photon-inverter",
   });
 
@@ -211,7 +208,7 @@ async function handleSettingsUpdated(): Promise<void> {
   // Fast path: theme already live on this mode — only refresh slider CSS.
   // Skip fast path when darkApply / skipDarkSites changed so dark detection re-runs.
   // Avoids detectFramework()/passive early-return that false-positives after
-  // our own color-scheme: dark injections (oklch/perceptual/chroma).
+  // our own color-scheme: dark injections (chroma-semantic).
   if (applied && currentMode === effective.mode && !darkPolicyChanged) {
     reapplySliderSettings(effective);
     return;
@@ -228,14 +225,11 @@ async function handleSettingsUpdated(): Promise<void> {
 function resetModeArtifacts(): void {
   if (currentMode === "photon-inverter") {
     removePhotonInverter();
-  } else if (currentMode === "dom-walker") {
+  } else if (currentMode === "dom-walker" || currentMode === "auto") {
+    // Phase 1: auto is an alias of dom-walker (Phase 7 replaces with scoring).
     resetDomWalker();
   } else if (currentMode === "chroma-semantic") {
     resetChromaSemantic();
-  } else if (currentMode === "oklch-cascade") {
-    resetOklchCascade();
-  } else if (currentMode === "perceptual-remap") {
-    resetPerceptualRemap();
   }
   currentMode = null;
 }
@@ -249,47 +243,45 @@ function resetModeArtifacts(): void {
  *     the inversion chain directly. The pre-inject CSS must also be removed
  *     so original colours invert correctly.
  *
- *   - dom-walker, chroma-semantic, oklch-cascade, perceptual-remap:
+ *   - dom-walker, chroma-semantic, auto:
  *     applyFilterCss() is called FIRST to apply the user's slider preferences
  *     (brightness, contrast, sepia, grayscale, blueShift) as a CSS filter on
  *     <html>. The algorithm then runs and must NOT re-apply those values.
+ *
+ *   - auto (Phase 1): treated as dom-walker until Phase 7 implements scoring.
  */
 function applyCss(s: Settings): void {
   debugSync("[UltraDark] Applying CSS with mode:", s.mode);
 
   resetModeArtifacts();
 
-  if (s.mode === "photon-inverter") {
+  // Phase 1: auto → dom-walker (Phase 7 replaces with per-origin scoring/cache).
+  const effectiveMode = s.mode === "auto" ? "dom-walker" : s.mode;
+
+  if (effectiveMode === "photon-inverter") {
     // CRITICAL: remove pre-inject so original text colours invert correctly.
     // Pre-inject forces text to #e0e0e0; when inverted that becomes dark grey
     // instead of the expected near-white. Photon inverter manages its own CSS.
     debugSync("[UltraDark] Removing Pre-Inject styles for Photon Inverter.");
     removePreInjectCss();
     applyPhotonInverter(s);
-  } else if (s.mode === "dom-walker") {
+  } else if (effectiveMode === "dom-walker") {
     applyFilterCss(s);
     applyDomWalker(s);
-  } else if (s.mode === "chroma-semantic") {
+  } else if (effectiveMode === "chroma-semantic") {
     applyFilterCss(s);
     applyChromaSemantic(s);
-  } else if (s.mode === "oklch-cascade") {
-    // applyFilterCss runs first — oklch-cascade must not re-apply slider values
-    applyFilterCss(s);
-    applyOklchCascade(s);
-  } else if (s.mode === "perceptual-remap") {
-    // applyFilterCss runs first — perceptual-remap must not re-apply slider values
-    applyFilterCss(s);
-    applyPerceptualRemap(s);
   } else {
-    debugSync("[UltraDark] Unknown mode, falling back to photon-inverter");
-    removePreInjectCss();
-    applyPhotonInverter(s);
+    debugSync("[UltraDark] Unknown mode, falling back to dom-walker");
+    applyFilterCss(s);
+    applyDomWalker(s);
   }
 
   if (isShieldActive()) {
     removeShield();
   }
 
+  // Persist user-facing mode (including "auto") on the marker; engine may be walker.
   document.documentElement.setAttribute("data-udr-mode", s.mode);
   currentMode = s.mode;
   document.documentElement.setAttribute("udr-applied", "true");
@@ -729,16 +721,11 @@ async function tick(): Promise<void> {
   // this catches it once everything is fully loaded and gracefully transitions
   // to passive mode if the site turns out to be dark.
   //
-  // SKIP for oklch-cascade, perceptual-remap, and chroma-semantic — these algos
-  // inject color-scheme: dark / data-theme="dark" as a core mechanism, which
-  // would fool isAlreadyDarkTheme() into thinking the site is natively dark.
-  // They already handle native dark detection internally via detectFramework()
-  // BEFORE injecting anything, with a darkModeActivated early-return path.
-  const modesWithInternalDarkDetection = new Set([
-    "oklch-cascade",
-    "perceptual-remap",
-    "chroma-semantic",
-  ]);
+  // SKIP for chroma-semantic — it injects color-scheme: dark / data-theme="dark"
+  // as a core mechanism, which would fool isAlreadyDarkTheme() into thinking the
+  // site is natively dark. It already handles native dark detection internally
+  // via detectFramework() BEFORE injecting anything.
+  const modesWithInternalDarkDetection = new Set(["chroma-semantic"]);
   if (shouldDetectDark && !modesWithInternalDarkDetection.has(effective.mode)) {
     scheduleDarkRecheck();
   }

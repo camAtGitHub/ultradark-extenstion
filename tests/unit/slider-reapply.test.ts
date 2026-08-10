@@ -30,7 +30,7 @@ function baseSettings(overrides: Partial<Settings> = {}): Settings {
 describe("Live slider reapply (reconnect)", () => {
   describe("shouldFastReapplySliders decision", () => {
     it("uses fast path when theme is applied and mode is unchanged", () => {
-      expect(shouldFastReapplySliders(true, "oklch-cascade", "oklch-cascade")).toBe(true);
+      expect(shouldFastReapplySliders(true, "chroma-semantic", "chroma-semantic")).toBe(true);
       expect(shouldFastReapplySliders(true, "photon-inverter", "photon-inverter")).toBe(true);
     });
 
@@ -40,8 +40,8 @@ describe("Live slider reapply (reconnect)", () => {
     });
 
     it("requires full tick when mode changes", () => {
-      expect(shouldFastReapplySliders(true, "photon-inverter", "oklch-cascade")).toBe(false);
-      expect(shouldFastReapplySliders(true, "oklch-cascade", "perceptual-remap")).toBe(false);
+      expect(shouldFastReapplySliders(true, "photon-inverter", "chroma-semantic")).toBe(false);
+      expect(shouldFastReapplySliders(true, "chroma-semantic", "dom-walker")).toBe(false);
     });
   });
 
@@ -53,7 +53,6 @@ describe("Live slider reapply (reconnect)", () => {
         sepia: 0,
         grayscale: 0,
         hueRotateDeg: 0,
-        amoled: false,
         invert: false,
       });
       const after = buildCss({
@@ -62,7 +61,6 @@ describe("Live slider reapply (reconnect)", () => {
         sepia: 40,
         grayscale: 25,
         hueRotateDeg: 36,
-        amoled: false,
         invert: false,
       });
 
@@ -83,7 +81,6 @@ describe("Live slider reapply (reconnect)", () => {
         sepia: 0,
         grayscale: 0,
         hueRotateDeg: 0,
-        amoled: false,
         invert: false,
       });
       const b = buildCss({
@@ -92,7 +89,6 @@ describe("Live slider reapply (reconnect)", () => {
         sepia: 55,
         grayscale: 0,
         hueRotateDeg: 0,
-        amoled: false,
         invert: false,
       });
 
@@ -172,7 +168,7 @@ describe("Live slider reapply (reconnect)", () => {
 
     it("does NOT treat color-scheme:dark as native when udr-applied is set", () => {
       document.documentElement.setAttribute("udr-applied", "true");
-      document.documentElement.setAttribute("data-udr-mode", "oklch-cascade");
+      document.documentElement.setAttribute("data-udr-mode", "chroma-semantic");
       document.documentElement.setAttribute("data-test-color-scheme", "dark");
 
       const info = detectFramework();
@@ -181,7 +177,7 @@ describe("Live slider reapply (reconnect)", () => {
     });
 
     it("does NOT treat data-theme=dark as native when data-udr-mode is set", () => {
-      document.documentElement.setAttribute("data-udr-mode", "perceptual-remap");
+      document.documentElement.setAttribute("data-udr-mode", "dom-walker");
       document.documentElement.setAttribute("data-theme", "dark");
 
       const info = detectFramework();

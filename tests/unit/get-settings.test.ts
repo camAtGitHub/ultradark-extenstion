@@ -82,4 +82,27 @@ describe("getSettings", () => {
     expect(s.perSite["https://example.com"].darkApply).toBe("always-apply");
     expect(s.perSite["https://news.example"].activation).toBe("disabled");
   });
+
+  it("strips legacy amoled and normalizes legacy mode strings", async () => {
+    syncGet.mockResolvedValue({
+      settings: {
+        enabled: true,
+        mode: "oklch-cascade",
+        amoled: true,
+        perSite: {
+          "https://legacy.example": {
+            override: { mode: "perceptual-remap", brightness: 90 },
+          },
+        },
+      },
+    });
+
+    const { getSettings } = await import("../../src/utils/storage");
+    const s = await getSettings();
+
+    expect(s.mode).toBe("chroma-semantic");
+    expect("amoled" in s).toBe(false);
+    expect(s.perSite["https://legacy.example"].override?.mode).toBe("chroma-semantic");
+    expect(s.perSite["https://legacy.example"].override?.brightness).toBe(90);
+  });
 });

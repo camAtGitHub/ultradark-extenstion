@@ -134,22 +134,13 @@ export function generatePhotonInverterCSS(settings: Settings): string {
   // This order ensures we invert first, then tweak.
   const filters = `invert(100%) hue-rotate(${baseHue + userHue}deg) ${adjustments.join(" ")}`;
 
-  // 3. AMOLED / Background Handling
+  // 3. Background Handling
   // We force white backgrounds so they invert to black.
   const backgroundFix = `
 /* Brute Force Background Fix */
 html, body, body *:not(img):not(video):not(canvas):not(svg):not(picture):not(iframe):not([style*="background-image"]) {
   background-color: #ffffff !important;
 }`;
-
-  const amoledCss = settings.amoled
-    ? `
-/* AMOLED: Ensure absolute black after inversion */
-html, body {
-  background-color: #000000 !important;
-}
-`
-    : "";
 
   debugSync("[Photon Inverter] Applying Global Filter Sliders...");
   return `
@@ -170,7 +161,6 @@ html, body {
     }
 
     ${backgroundFix}
-    ${amoledCss}
   `;
 }
 

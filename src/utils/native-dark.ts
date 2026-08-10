@@ -1,7 +1,7 @@
 // src/utils/native-dark.ts
 //
 // Unified framework detection and native dark mode activation.
-// Extracted from duplicated logic in perceptual-remap, oklch-cascade, chroma-semantic.
+// Extracted from duplicated logic in chroma-semantic (and retired cascade/remap engines).
 //
 // Exports:
 // - FRAMEWORK_PATTERNS: Shared framework detection patterns
@@ -110,11 +110,11 @@ export function detectFramework(): FrameworkInfo {
   };
   const html = document.documentElement;
 
-  // UltraDark algorithms (oklch-cascade, perceptual-remap, chroma-semantic)
-  // inject color-scheme: dark and may set data-theme / class markers. Once we
-  // have applied, those must NOT be treated as the site's native dark mode —
-  // otherwise re-ticks (slider updates, mode switches) false-positive into
-  // passive mode and never re-apply filters.
+  // UltraDark algorithms (notably chroma-semantic) inject color-scheme: dark
+  // and may set data-theme / class markers. Once we have applied, those must
+  // NOT be treated as the site's native dark mode — otherwise re-ticks
+  // (slider updates, mode switches) false-positive into passive mode and
+  // never re-apply filters.
   const udrAlreadyApplied =
     html.getAttribute("udr-applied") === "true" || !!html.getAttribute("data-udr-mode");
 

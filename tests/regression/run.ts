@@ -39,7 +39,7 @@ Commands:
 Examples:
   npx tsx tests/regression/run.ts perf
   npx tsx tests/regression/run.ts visual --update
-  npx tsx tests/regression/run.ts visual --site=ubereats-au --algo=oklch-cascade
+  npx tsx tests/regression/run.ts visual --site=ubereats-au --algo=dom-walker
   npx tsx tests/regression/run.ts report
 `);
 }

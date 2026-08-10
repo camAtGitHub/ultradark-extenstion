@@ -7,20 +7,19 @@ import type { Mode, Settings } from "../../src/types/settings";
 
 // ── Algorithm registry ────────────────────────────────────────────────────────
 
-export const ALL_ALGORITHMS: Mode[] = [
+/** Concrete engines under regression (excludes "auto" alias). */
+export type ConcreteMode = Exclude<Mode, "auto">;
+export const ALL_ALGORITHMS: ConcreteMode[] = [
   "photon-inverter",
   "dom-walker",
   "chroma-semantic",
-  "oklch-cascade",
-  "perceptual-remap",
 ];
 
 // ── Default settings used for benchmarks ──────────────────────────────────────
 
 export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
-  mode: "oklch-cascade",
-  amoled: false,
+  mode: "dom-walker",
   brightness: 100,
   contrast: 105,
   sepia: 0,

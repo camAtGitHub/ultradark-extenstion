@@ -134,8 +134,7 @@ describe("Reset Site to Defaults", () => {
     expect(DEFAULTS.sepia).toBe(0);
     expect(DEFAULTS.grayscale).toBe(0);
     expect(DEFAULTS.blueShift).toBe(0);
-    expect(DEFAULTS.amoled).toBe(false);
-    expect(DEFAULTS.mode).toBe("photon-inverter");
+    expect(DEFAULTS.mode).toBe("dom-walker");
     expect(DEFAULTS.enabled).toBe(true);
     expect(DEFAULTS.optimizerEnabled).toBe(true);
     expect(DEFAULTS.skipDarkSites).toBe(true);

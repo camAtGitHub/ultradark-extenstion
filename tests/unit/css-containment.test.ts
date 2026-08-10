@@ -15,7 +15,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -30,7 +29,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -45,7 +43,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -65,7 +62,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -81,7 +77,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -100,7 +95,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 10,
       grayscale: 5,
       hueRotateDeg: 15,
-      amoled: false,
       invert: true,
     });
 
@@ -121,7 +115,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: false, // Not inverting
     });
 
@@ -137,7 +130,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -145,19 +137,18 @@ describe("CSS Containment (Opt-11)", () => {
     expect(css).toContain("GPU Compositing Hints");
   });
 
-  it("should optimize AMOLED mode with containment", () => {
+  it("should keep containment with invert background fix", () => {
     const css = buildCss({
       brightness: 100,
       contrast: 105,
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: true,
       invert: true,
     });
 
-    // AMOLED should work with containment
-    expect(css).toContain("background-color: #000");
+    // Invert mode sets white backgrounds (become dark after filter)
+    expect(css).toContain("background-color: #fff");
     expect(css).toContain("contain: style");
   });
 
@@ -168,7 +159,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -185,7 +175,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -200,7 +189,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -217,7 +205,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 
@@ -256,7 +243,6 @@ describe("CSS Containment (Opt-11)", () => {
       sepia: 0,
       grayscale: 0,
       hueRotateDeg: 0,
-      amoled: false,
       invert: true,
     });
 

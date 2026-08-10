@@ -15,7 +15,7 @@ import type {
   SiteDarkApply,
   SiteOverride,
 } from "../types/settings";
-import { DEFAULTS } from "../utils/defaults";
+import { DEFAULTS, normalizeMode } from "../utils/defaults";
 import { getSettings, setSettings, originFromUrl } from "../utils/storage";
 import {
   deleteSiteOverride,
@@ -35,13 +35,7 @@ function inputValue(id: string, fallback = "0"): string {
   return el ? el.value : fallback;
 }
 
-const ALL_MODES: Mode[] = [
-  "photon-inverter",
-  "dom-walker",
-  "chroma-semantic",
-  "oklch-cascade",
-  "perceptual-remap",
-];
+const ALL_MODES: Mode[] = ["photon-inverter", "dom-walker", "chroma-semantic", "auto"];
 
 /** UI activation includes inherit ("Use global") so we do not coerce legacy stubs to always. */
 type UiActivation = SiteActivation | "inherit";
@@ -107,10 +101,8 @@ function modeLabel(mode: Mode): string {
       return "DOM";
     case "chroma-semantic":
       return "Chroma";
-    case "oklch-cascade":
-      return "OK Cascade";
-    case "perceptual-remap":
-      return "Perp Remap";
+    case "auto":
+      return "Auto";
     default:
       return mode;
   }
@@ -132,7 +124,9 @@ function darkApplyFromOverride(ov: SiteOverride): SiteDarkApply {
 
 function overrideToSiteData(domain: string, ov: SiteOverride): SiteData {
   const override = ov.override || {};
-  const mode = isMode(override.mode as string) ? (override.mode as Mode) : DEFAULTS.mode;
+  const mode = normalizeMode(
+    typeof override.mode === "string" ? override.mode : undefined
+  );
   return {
     domain,
     favicon: getFaviconForDomain(domain),

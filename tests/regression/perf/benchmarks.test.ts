@@ -8,7 +8,7 @@
 //
 //   Tier 2 — Algorithm execution: Best-effort benchmarks that attempt to run
 //            full apply→reset cycles against synthetic DOMs in jsdom.
-//            Some algorithms may fail (oklch-cascade needs CSS.supports for real);
+//            Some algorithms may fail in jsdom (missing CSS.supports, etc.);
 //            failures are logged, not test failures.
 //
 // Run:  npx vitest run tests/regression/perf/benchmarks.test.ts
@@ -70,7 +70,7 @@ const gitHash = getGitHash();
 // ═══════════════════════════════════════════════════════════════════════════════
 
 describe("Tier 1: CSS Generation Benchmarks", () => {
-  // ── buildCss (shared template used by 4 of 5 algorithms) ──────────────────
+  // ── buildCss (shared template used by non-photon algorithms) ───────────────
 
   describe("buildCss() — shared style-template", () => {
     const presets = [
@@ -82,7 +82,6 @@ describe("Tier 1: CSS Generation Benchmarks", () => {
           sepia: 0,
           grayscale: 0,
           hueRotateDeg: 0,
-          amoled: false,
           invert: false,
         },
       },
@@ -94,19 +93,6 @@ describe("Tier 1: CSS Generation Benchmarks", () => {
           sepia: 0,
           grayscale: 0,
           hueRotateDeg: 0,
-          amoled: false,
-          invert: true,
-        },
-      },
-      {
-        name: "amoled+invert",
-        args: {
-          brightness: 100,
-          contrast: 105,
-          sepia: 0,
-          grayscale: 0,
-          hueRotateDeg: 0,
-          amoled: true,
           invert: true,
         },
       },
@@ -118,7 +104,6 @@ describe("Tier 1: CSS Generation Benchmarks", () => {
           sepia: 15,
           grayscale: 10,
           hueRotateDeg: 30,
-          amoled: false,
           invert: true,
         },
       },
@@ -161,7 +146,6 @@ describe("Tier 1: CSS Generation Benchmarks", () => {
         sepia: 0,
         grayscale: 0,
         hueRotateDeg: 0,
-        amoled: false,
         invert: false,
       });
       const withInvert = buildCss({
@@ -170,35 +154,10 @@ describe("Tier 1: CSS Generation Benchmarks", () => {
         sepia: 0,
         grayscale: 0,
         hueRotateDeg: 0,
-        amoled: false,
         invert: true,
       });
 
       expect(byteLength(withInvert)).toBeGreaterThan(byteLength(noInvert));
-    });
-
-    it("AMOLED mode adds #000 background rules", () => {
-      const noAmoled = buildCss({
-        brightness: 100,
-        contrast: 105,
-        sepia: 0,
-        grayscale: 0,
-        hueRotateDeg: 0,
-        amoled: false,
-        invert: true,
-      });
-      const withAmoled = buildCss({
-        brightness: 100,
-        contrast: 105,
-        sepia: 0,
-        grayscale: 0,
-        hueRotateDeg: 0,
-        amoled: true,
-        invert: true,
-      });
-
-      expect(byteLength(withAmoled)).toBeGreaterThan(byteLength(noAmoled));
-      expect(withAmoled).toContain("#000");
     });
   });
 
@@ -256,8 +215,10 @@ describe("Tier 2: Algorithm Execution Benchmarks", () => {
   // ── Per-algorithm, per-tier benchmark ───────────────────────────────────────
   // We dynamically import algorithms to avoid top-level side-effect issues.
 
+  type ConcreteMode = Exclude<Mode, "auto">;
+
   const algorithmLoaders: Record<
-    Mode,
+    ConcreteMode,
     () => Promise<{
       apply: (s: ReturnType<typeof settingsForMode>) => void;
       reset: () => void;
@@ -274,14 +235,6 @@ describe("Tier 2: Algorithm Execution Benchmarks", () => {
     "chroma-semantic": async () => {
       const mod = await import("../../../src/content/algorithms/chroma-semantic");
       return { apply: mod.applyChromaSemantic, reset: mod.resetChromaSemantic };
-    },
-    "oklch-cascade": async () => {
-      const mod = await import("../../../src/content/algorithms/oklch-cascade");
-      return { apply: mod.applyOklchCascade, reset: mod.resetOklchCascade };
-    },
-    "perceptual-remap": async () => {
-      const mod = await import("../../../src/content/algorithms/perceptual-remap");
-      return { apply: mod.applyPerceptualRemap, reset: mod.resetPerceptualRemap };
     },
   };
 

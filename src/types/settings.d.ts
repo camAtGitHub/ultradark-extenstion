@@ -1,10 +1,8 @@
-// File: src/types/settings.d.ts
 export type Mode =
   | "photon-inverter"
   | "dom-walker"
   | "chroma-semantic"
-  | "oklch-cascade"
-  | "perceptual-remap";
+  | "auto";
 
 export interface Schedule {
   enabled: boolean;
@@ -38,7 +36,6 @@ export interface SiteOverride {
 export interface Settings {
   enabled: boolean;
   mode: Mode;
-  amoled: boolean;
   brightness: number; // 0..100 (%)
   contrast: number; // 50..200 (%)
   sepia: number; // 0..100 (%) -> applied as CSS sepia() filter via buildCss

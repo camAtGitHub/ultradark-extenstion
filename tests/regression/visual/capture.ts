@@ -3,7 +3,7 @@
 // Playwright-based visual regression system for UltraDark.
 //
 // Usage:
-//   npx tsx tests/regression/visual/capture.ts [--update] [--site=imdb-top250] [--algo=oklch-cascade]
+//   npx tsx tests/regression/visual/capture.ts [--update] [--site=imdb-top250] [--algo=dom-walker]
 //
 // This script:
 //   1. Builds the extension (if needed)
