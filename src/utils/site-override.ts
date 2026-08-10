@@ -155,6 +155,14 @@ export function isMeaningfulSiteOverride(per: SiteOverride | undefined | null): 
       return true;
     }
   }
+  // Auto-mode winner cache alone is meaningful (site-level sibling of override).
+  if (
+    per.autoWinner === "photon-inverter" ||
+    per.autoWinner === "dom-walker" ||
+    per.autoWinner === "chroma-semantic"
+  ) {
+    return true;
+  }
   return false;
 }
 

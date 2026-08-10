@@ -254,7 +254,7 @@ describe("DOM Walker — reset clears canvas base + inlines", () => {
 });
 
 describe("DOM Walker — DEFAULTS mode is quality default", () => {
-  it("DEFAULTS.mode is dom-walker", () => {
-    expect(DEFAULTS.mode).toBe("dom-walker");
+  it("DEFAULTS.mode is auto (Phase 7 product default)", () => {
+    expect(DEFAULTS.mode).toBe("auto");
   });
 });

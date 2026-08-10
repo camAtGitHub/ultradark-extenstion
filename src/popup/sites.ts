@@ -43,6 +43,8 @@ type UiActivation = SiteActivation | "inherit";
 interface SiteData {
   domain: string;
   favicon: string;
+  /** Cached auto engine winner (site-level); display-only for Auto badge. */
+  autoWinner?: string;
   settings: {
     mode: Mode;
     activation: UiActivation;
@@ -93,7 +95,20 @@ function isMode(value: string | undefined): value is Mode {
   return !!value && (ALL_MODES as string[]).includes(value);
 }
 
-function modeLabel(mode: Mode): string {
+function concreteModeShort(winner: string | undefined): string | null {
+  switch (winner) {
+    case "photon-inverter":
+      return "Photon";
+    case "dom-walker":
+      return "Walker";
+    case "chroma-semantic":
+      return "Chroma";
+    default:
+      return null;
+  }
+}
+
+function modeLabel(mode: Mode, autoWinner?: string): string {
   switch (mode) {
     case "photon-inverter":
       return "Photon";
@@ -101,8 +116,10 @@ function modeLabel(mode: Mode): string {
       return "DOM";
     case "chroma-semantic":
       return "Chroma";
-    case "auto":
-      return "Auto";
+    case "auto": {
+      const short = concreteModeShort(autoWinner);
+      return short ? `Auto (${short})` : "Auto";
+    }
     default:
       return mode;
   }
@@ -124,12 +141,11 @@ function darkApplyFromOverride(ov: SiteOverride): SiteDarkApply {
 
 function overrideToSiteData(domain: string, ov: SiteOverride): SiteData {
   const override = ov.override || {};
-  const mode = normalizeMode(
-    typeof override.mode === "string" ? override.mode : undefined
-  );
+  const mode = normalizeMode(typeof override.mode === "string" ? override.mode : undefined);
   return {
     domain,
     favicon: getFaviconForDomain(domain),
+    autoWinner: typeof ov.autoWinner === "string" ? ov.autoWinner : undefined,
     settings: {
       mode,
       activation: activationFromOverride(ov),
@@ -236,7 +252,13 @@ async function persistSite(origin: string, patch: SiteOverride): Promise<void> {
   let writtenKey = origin;
   await enqueueWrite(async () => {
     const s = await getSettings();
-    writtenKey = writeSiteOverride(s.perSite, origin, patch, false);
+    // Preserve autoWinner (site-level sibling) — UI patches must not wipe cache.
+    const looked = lookupSiteOverride(s.perSite, origin);
+    const next: SiteOverride =
+      looked.per.autoWinner && !patch.autoWinner
+        ? { ...patch, autoWinner: looked.per.autoWinner }
+        : patch;
+    writtenKey = writeSiteOverride(s.perSite, origin, next, false);
     await setSettings(s);
   });
   await notifyOriginTabs(writtenKey);
@@ -386,7 +408,7 @@ function renderSiteList(): void {
         <div class="site-card-domain">${escapeHtml(displayHost(site.domain))}</div>
         <div class="site-card-meta">
           ${activationBadge(site.settings.activation)}
-          <span class="badge badge-mode">${modeLabel(site.settings.mode)}</span>
+          <span class="badge badge-mode">${modeLabel(site.settings.mode, site.autoWinner)}</span>
           <span>Bri: ${site.settings.brightness}%</span>
         </div>
       </div>
@@ -579,9 +601,8 @@ function showSiteInList(origin: string): void {
 
   // Prefer the domain key that actually exists in the loaded list.
   const match =
-    allSites.find(
-      (s) => s.domain === origin || originsDualMatch(s.domain, origin)
-    )?.domain || origin;
+    allSites.find((s) => s.domain === origin || originsDualMatch(s.domain, origin))?.domain ||
+    origin;
   selectedDomain = match;
   renderSiteList();
 

@@ -18,8 +18,8 @@ export function normalizeMode(m: string | undefined): Mode {
 
 export const DEFAULTS: Settings = {
   enabled: true,
-  // Phase 1–4: walker is the quality default; Phase 7 flips product default to auto.
-  mode: "dom-walker",
+  // Phase 7: product default is auto (scores engines, caches per-origin winner).
+  mode: "auto",
   brightness: 100, // Changed from 90. 100% is neutral inversion. <100 darkens an already inverted page.
   contrast: 105, // Changed from 110. 105% improves readability without being too harsh.
   sepia: 0,

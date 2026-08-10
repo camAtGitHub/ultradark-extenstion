@@ -452,5 +452,3 @@ input[type="range"]:disabled::-moz-range-thumb {
 .disabled-toggle:checked + .track {
   background: red;
 }
-
-

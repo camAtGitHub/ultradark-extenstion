@@ -9,11 +9,7 @@ import type { Mode, Settings } from "../../src/types/settings";
 
 /** Concrete engines under regression (excludes "auto" alias). */
 export type ConcreteMode = Exclude<Mode, "auto">;
-export const ALL_ALGORITHMS: ConcreteMode[] = [
-  "photon-inverter",
-  "dom-walker",
-  "chroma-semantic",
-];
+export const ALL_ALGORITHMS: ConcreteMode[] = ["photon-inverter", "dom-walker", "chroma-semantic"];
 
 // ── Default settings used for benchmarks ──────────────────────────────────────
 

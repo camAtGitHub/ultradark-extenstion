@@ -1,7 +1,7 @@
 // File: src/content/index.ts
 import WorkerUrl from "./optimizer-worker?worker&url";
 
-import type { Settings } from "../types/settings";
+import type { ConcreteMode, Settings } from "../types/settings";
 import { DATA_ATTR_APPLIED } from "../utils/defaults";
 import { getSettings, setSettings } from "../utils/storage";
 import { isAlreadyDarkTheme } from "../utils/dark-detection";
@@ -34,10 +34,21 @@ import {
   shouldFastReapplySliders,
   shouldSwitchModeOnly,
 } from "./theme-lifecycle";
+import {
+  AUTO_SCORE_GOOD,
+  AUTO_TIME_BUDGET_MS,
+  AUTO_TRIAL_ORDER,
+  isConcreteMode,
+  scoreThemeSample,
+  selectAutoWinner,
+} from "../utils/theme-score";
 
 let worker: Worker | null = null;
 let applied = false;
+/** User-facing mode from settings (may be "auto"). */
 let currentMode: Settings["mode"] | null = null;
+/** Concrete engine currently live on the page (never "auto"). */
+let currentConcreteMode: ConcreteMode | null = null;
 let darkRecheckScheduled = false;
 let spaObserver: MutationObserver | null = null;
 /** Last applied dark-detection policy so live darkApply changes force full tick. */
@@ -113,6 +124,18 @@ function hueRotateFromBlueShift(blueShift: number): number {
 }
 
 /**
+ * Look up per-origin autoWinner for Auto mode resolution.
+ */
+function lookupAutoWinner(settings: Settings): ConcreteMode | null {
+  try {
+    const looked = lookupSiteOverride(settings.perSite, location.href);
+    return isConcreteMode(looked.per.autoWinner) ? looked.per.autoWinner : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Apply the user's slider preferences as a CSS filter chain on <html>.
  *
  * This covers brightness, contrast, sepia, grayscale, and blueShift for
@@ -122,9 +145,14 @@ function hueRotateFromBlueShift(blueShift: number): number {
  *
  * For photon-inverter: invert:true adds the full inversion chain.
  * For all others:      invert:false applies adjustments only.
+ * invert is driven by concrete engine (never by settings.mode === "auto").
  */
-function applyFilterCss(settings: Settings): void {
+function applyFilterCss(settings: Settings, concrete?: ConcreteMode): void {
   debugSync("[UltraDark] Applying Global Filter Sliders...");
+  const engine =
+    concrete ??
+    currentConcreteMode ??
+    resolveConcreteMode(settings.mode, lookupAutoWinner(settings));
   const tag = ensureStyleTag();
   const css = buildCss({
     brightness: settings.brightness,
@@ -132,7 +160,7 @@ function applyFilterCss(settings: Settings): void {
     sepia: settings.sepia,
     grayscale: settings.grayscale,
     hueRotateDeg: hueRotateFromBlueShift(settings.blueShift),
-    invert: settings.mode === "photon-inverter",
+    invert: engine === "photon-inverter",
   });
 
   tag.textContent = css;
@@ -144,25 +172,32 @@ function applyFilterCss(settings: Settings): void {
  * Used by the settings-updated fast path so dragging popup sliders updates the
  * page without re-running dark detection, framework passive exits, or full
  * algorithm teardown (which previously caused live updates to no-op until F5).
+ * Does not re-run auto engine selection.
  */
 function reapplySliderSettings(settings: Settings): void {
-  debugSync("[UltraDark] Fast reapply of slider settings. Mode:", settings.mode);
+  const concrete =
+    currentConcreteMode ?? resolveConcreteMode(settings.mode, lookupAutoWinner(settings));
+  debugSync(
+    "[UltraDark] Fast reapply of slider settings. Mode:",
+    settings.mode,
+    "concrete:",
+    concrete
+  );
 
-  // Photon owns the full filter chain (including invert). Compare concrete so
-  // auto (→ walker) never hits the photon path.
-  if (resolveConcreteMode(settings.mode) === "photon-inverter") {
-    // Photon owns full filter chain; regenerate clean double-flip CSS only.
+  // Photon owns the full filter chain (including invert).
+  if (concrete === "photon-inverter") {
     const tag = ensureStyleTag();
     tag.textContent = generatePhotonInverterCSS(settings);
   } else {
     // All non-photon modes use applyFilterCss as the single source of truth
     // for brightness/contrast/sepia/grayscale/blueShift.
-    applyFilterCss(settings);
+    applyFilterCss(settings, concrete);
   }
 
-  // Keep user-facing mode marker in sync (e.g. auto ↔ dom-walker same engine).
-  document.documentElement.setAttribute("data-udr-mode", settings.mode);
+  // data-udr-mode must be the CONCRETE engine for CSS selectors (chroma rules).
+  document.documentElement.setAttribute("data-udr-mode", concrete);
   currentMode = settings.mode;
+  currentConcreteMode = concrete;
 }
 
 /**
@@ -172,15 +207,20 @@ function reapplySliderSettings(settings: Settings): void {
  *
  * applyCss already calls resetModeArtifacts then routes the concrete engine.
  * Photon removes pre-inject; we do not re-ensure pre-inject on a live switch.
+ * Explicit user modes never overwrite autoWinner.
  */
 function switchMode(settings: Settings): void {
+  const nextCached = lookupAutoWinner(settings);
+  const nextConcrete = resolveConcreteMode(settings.mode, nextCached);
   debugSync(
     "[UltraDark] Mode switch without full tick:",
     currentMode,
     "→",
     settings.mode,
     "(concrete:",
-    resolveConcreteMode(settings.mode) + ")"
+    currentConcreteMode,
+    "→",
+    nextConcrete + ")"
   );
   applyCss(settings);
 }
@@ -237,23 +277,29 @@ async function handleSettingsUpdated(): Promise<void> {
     lastAlwaysApply !== null &&
     (lastAlwaysApply !== alwaysApply || lastSkipDarkSites !== effective.skipDarkSites);
 
+  // Prefer live concrete for current; cached autoWinner for next auto resolve.
+  const nextCached = isConcreteMode(per.autoWinner) ? per.autoWinner : null;
+  const currentCached = currentMode === "auto" ? (currentConcreteMode ?? nextCached) : null;
+
   const lifecycleArgs = {
     applied,
     currentMode,
     nextMode: effective.mode,
     darkPolicyChanged,
+    currentCached,
+    nextCached,
   };
 
   // Fast path: same concrete engine already live — only refresh slider CSS.
+  // Never re-runs auto selection on slider drag.
   // Skip when darkApply / skipDarkSites changed so dark detection re-runs.
-  // Avoids detectFramework()/passive early-return that false-positives after
-  // our own color-scheme: dark injections (chroma-semantic).
   if (shouldFastReapplySliders(lifecycleArgs)) {
     reapplySliderSettings(effective);
     return;
   }
 
   // Mode switch: applied + policy wants theming + engine differs — no full tick.
+  // Auto→Photon and Photon→Auto (with cache) use this path.
   if (
     shouldSwitchModeOnly({
       ...lifecycleArgs,
@@ -270,23 +316,148 @@ async function handleSettingsUpdated(): Promise<void> {
 
 /**
  * Reset whichever algorithm is currently active.
- * Each algorithm has its own unique reset function.
- * Checklist: every style id / observer / inline each algo wrote must be cleared
- * by its reset (prep for Phase 3–5 engine rewrites).
+ * Uses currentConcreteMode (not user mode) so auto resets the real engine.
  */
 function resetModeArtifacts(): void {
-  if (currentMode !== null) {
-    const concrete = resolveConcreteMode(currentMode);
-    if (concrete === "photon-inverter") {
-      removePhotonInverter();
-    } else if (concrete === "dom-walker") {
-      // Phase 1–6: auto aliases dom-walker (Phase 7 replaces with scoring).
-      resetDomWalker();
-    } else if (concrete === "chroma-semantic") {
-      resetChromaSemantic();
-    }
+  const concrete =
+    currentConcreteMode ?? (currentMode !== null ? resolveConcreteMode(currentMode) : null);
+  if (concrete === "photon-inverter") {
+    removePhotonInverter();
+  } else if (concrete === "dom-walker") {
+    resetDomWalker();
+  } else if (concrete === "chroma-semantic") {
+    resetChromaSemantic();
   }
   currentMode = null;
+  currentConcreteMode = null;
+}
+
+/**
+ * Apply a single concrete engine (no auto selection). Caller owns reset.
+ */
+function applyConcreteEngine(s: Settings, concrete: ConcreteMode): void {
+  if (concrete === "photon-inverter") {
+    // CRITICAL: remove pre-inject so original text colours invert correctly.
+    debugSync("[UltraDark] Removing Pre-Inject styles for Photon Inverter.");
+    removePreInjectCss();
+    applyPhotonInverter(s);
+  } else if (concrete === "chroma-semantic") {
+    applyFilterCss(s, concrete);
+    applyChromaSemantic(s);
+  } else {
+    // dom-walker (default / provisional)
+    applyFilterCss(s, "dom-walker");
+    applyDomWalker(s);
+  }
+}
+
+/**
+ * Reset only the named concrete engine (trial teardown between auto candidates).
+ */
+function resetConcreteEngine(concrete: ConcreteMode): void {
+  if (concrete === "photon-inverter") {
+    removePhotonInverter();
+  } else if (concrete === "dom-walker") {
+    resetDomWalker();
+  } else if (concrete === "chroma-semantic") {
+    resetChromaSemantic();
+  }
+}
+
+/**
+ * Synchronous contrast samples for auto scoring (no rAF — time budget tight).
+ */
+function collectThemeSamplesSync(): Array<{ fg: string; bg: string }> {
+  const samples: Array<{ fg: string; bg: string }> = [];
+  const MAX = 60;
+  const sel = "p,span,li,a,td,th,h1,h2,h3,body,main,article,div";
+  const elements = document.querySelectorAll(sel);
+  const bodyBg = document.body
+    ? getComputedStyle(document.body).backgroundColor
+    : "rgb(255,255,255)";
+  const limit = Math.min(elements.length, MAX);
+  for (let i = 0; i < limit; i++) {
+    const el = elements[i];
+    const cs = getComputedStyle(el);
+    let bg = cs.backgroundColor;
+    if (bg === "rgba(0, 0, 0, 0)" || bg === "transparent" || !bg) {
+      bg = bodyBg;
+    }
+    samples.push({ fg: cs.color, bg });
+  }
+  return samples;
+}
+
+/**
+ * Cold auto selection: try engines in order, score, stop on good, respect budget.
+ * Leaves the winning engine applied. Does not write storage (caller persists).
+ */
+function runAutoSelection(s: Settings): ConcreteMode {
+  const start = performance.now();
+  const scores: Partial<Record<ConcreteMode, number>> = {};
+  let lastApplied: ConcreteMode | null = null;
+
+  for (const candidate of AUTO_TRIAL_ORDER) {
+    if (lastApplied !== null && performance.now() - start >= AUTO_TIME_BUDGET_MS) {
+      debugSync(
+        "[UltraDark][Auto] Time budget exceeded after",
+        Math.round(performance.now() - start) + "ms; stopping trials"
+      );
+      break;
+    }
+
+    if (lastApplied !== null) {
+      resetConcreteEngine(lastApplied);
+    }
+
+    debugSync("[UltraDark][Auto] Trying engine:", candidate);
+    applyConcreteEngine(s, candidate);
+    lastApplied = candidate;
+
+    const samples = collectThemeSamplesSync();
+    const score = scoreThemeSample(samples);
+    scores[candidate] = score;
+    debugSync("[UltraDark][Auto] Score for", candidate + ":", score);
+
+    if (score >= AUTO_SCORE_GOOD) {
+      debugSync("[UltraDark][Auto] Good enough score; stopping at", candidate);
+      break;
+    }
+  }
+
+  const winner = selectAutoWinner(scores);
+  debugSync("[UltraDark][Auto] Winner:", winner, "scores:", JSON.stringify(scores));
+
+  // Ensure winner is the live engine if last trial was not the winner.
+  if (lastApplied !== winner) {
+    if (lastApplied !== null) {
+      resetConcreteEngine(lastApplied);
+    }
+    applyConcreteEngine(s, winner);
+  }
+
+  return winner;
+}
+
+/**
+ * Persist autoWinner under the site override without wiping override knobs.
+ * Only called from auto selection — never overwrites user explicit mode.
+ */
+async function persistAutoWinner(winner: ConcreteMode): Promise<void> {
+  try {
+    const currentSettings = await getSettings();
+    writeSiteOverride(
+      currentSettings.perSite,
+      location.href,
+      { autoWinner: winner },
+      true // merge: keep activation/darkApply/override; set autoWinner
+    );
+    await setSettings(currentSettings);
+    invalidateSettingsCache();
+    debugSync("[UltraDark][Auto] Cached autoWinner:", winner);
+  } catch (error) {
+    debugSync("[UltraDark][Auto] Failed to cache autoWinner:", error);
+  }
 }
 
 /**
@@ -298,51 +469,54 @@ function resetModeArtifacts(): void {
  *     the inversion chain directly. The pre-inject CSS must also be removed
  *     so original colours invert correctly.
  *
- *   - dom-walker, chroma-semantic, auto:
+ *   - dom-walker, chroma-semantic:
  *     applyFilterCss() is called FIRST to apply the user's slider preferences
  *     (brightness, contrast, sepia, grayscale, blueShift) as a CSS filter on
  *     <html>. The algorithm then runs and must NOT re-apply those values.
  *
- *   - auto (Phase 1): treated as dom-walker until Phase 7 implements scoring.
+ *   - auto: use per-origin autoWinner cache, else score-and-select engines.
+ *     data-udr-mode is always the CONCRETE engine (CSS selectors).
+ *     Explicit user modes never overwrite autoWinner.
  */
 function applyCss(s: Settings): void {
   debugSync("[UltraDark] Applying CSS with mode:", s.mode);
 
   resetModeArtifacts();
 
-  // Phase 1: auto → dom-walker (Phase 7 replaces with per-origin scoring/cache).
-  const effectiveMode = s.mode === "auto" ? "dom-walker" : s.mode;
+  let concrete: ConcreteMode;
+  let shouldCacheWinner = false;
 
-  if (effectiveMode === "photon-inverter") {
-    // CRITICAL: remove pre-inject so original text colours invert correctly.
-    // Pre-inject forces text to #e0e0e0; when inverted that becomes dark grey
-    // instead of the expected near-white. Photon inverter manages its own CSS.
-    debugSync("[UltraDark] Removing Pre-Inject styles for Photon Inverter.");
-    removePreInjectCss();
-    applyPhotonInverter(s);
-  } else if (effectiveMode === "dom-walker") {
-    applyFilterCss(s);
-    applyDomWalker(s);
-  } else if (effectiveMode === "chroma-semantic") {
-    applyFilterCss(s);
-    applyChromaSemantic(s);
+  if (s.mode === "auto") {
+    const cached = lookupAutoWinner(s);
+    if (cached) {
+      concrete = cached;
+      debugSync("[UltraDark][Auto] Using cached winner:", concrete);
+      applyConcreteEngine(s, concrete);
+    } else {
+      concrete = runAutoSelection(s);
+      shouldCacheWinner = true;
+    }
   } else {
-    debugSync("[UltraDark] Unknown mode, falling back to dom-walker");
-    applyFilterCss(s);
-    applyDomWalker(s);
+    concrete = s.mode;
+    applyConcreteEngine(s, concrete);
   }
 
   if (isShieldActive()) {
     removeShield();
   }
 
-  // Persist user-facing mode (including "auto") on the marker; engine may be walker.
-  document.documentElement.setAttribute("data-udr-mode", s.mode);
+  // CONCRETE engine for CSS selectors (chroma [data-udr-mode="chroma-semantic"] etc.).
+  document.documentElement.setAttribute("data-udr-mode", concrete);
   currentMode = s.mode;
+  currentConcreteMode = concrete;
   document.documentElement.setAttribute("udr-applied", "true");
   (document.documentElement as HTMLElement & { [DATA_ATTR_APPLIED]: string })[DATA_ATTR_APPLIED] =
     "1";
   applied = true;
+
+  if (shouldCacheWinner) {
+    void persistAutoWinner(concrete);
+  }
 }
 
 function removeCss(): void {
@@ -835,8 +1009,13 @@ async function tick(): Promise<void> {
   // as a core mechanism, which would fool isAlreadyDarkTheme() into thinking the
   // site is natively dark. It already handles native dark detection internally
   // via detectFramework() BEFORE injecting anything.
-  const modesWithInternalDarkDetection = new Set(["chroma-semantic"]);
-  if (shouldDetectDark && !modesWithInternalDarkDetection.has(effective.mode)) {
+  // Use concrete engine (auto may resolve to chroma).
+  const modesWithInternalDarkDetection = new Set<ConcreteMode>(["chroma-semantic"]);
+  if (
+    shouldDetectDark &&
+    currentConcreteMode !== null &&
+    !modesWithInternalDarkDetection.has(currentConcreteMode)
+  ) {
     scheduleDarkRecheck();
   }
 

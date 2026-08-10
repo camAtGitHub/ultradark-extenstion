@@ -1,6 +1,6 @@
 // tests/unit/theme-lifecycle.test.ts
 //
-// Phase 2: pure decision helpers for content-script theme lifecycle.
+// Phase 2 + 7: pure decision helpers for content-script theme lifecycle.
 // Does NOT import full index.ts (worker / browser side effects).
 
 import { describe, it, expect } from "vitest";
@@ -9,17 +9,26 @@ import {
   shouldFastReapplySliders,
   shouldSwitchModeOnly,
 } from "../../src/content/theme-lifecycle";
-import type { Mode } from "../../src/types/settings";
+import type { ConcreteMode, Mode } from "../../src/types/settings";
 
 describe("resolveConcreteMode", () => {
-  it("maps auto to dom-walker (Phase 1–6 alias)", () => {
+  it("maps auto without cache to dom-walker (provisional)", () => {
     expect(resolveConcreteMode("auto")).toBe("dom-walker");
+    expect(resolveConcreteMode("auto", null)).toBe("dom-walker");
+    expect(resolveConcreteMode("auto", undefined)).toBe("dom-walker");
   });
 
-  it("leaves concrete modes unchanged", () => {
+  it("maps auto with cache to cached concrete winner", () => {
+    expect(resolveConcreteMode("auto", "chroma-semantic")).toBe("chroma-semantic");
+    expect(resolveConcreteMode("auto", "photon-inverter")).toBe("photon-inverter");
+    expect(resolveConcreteMode("auto", "dom-walker")).toBe("dom-walker");
+  });
+
+  it("leaves concrete modes unchanged (ignores cache)", () => {
     expect(resolveConcreteMode("photon-inverter")).toBe("photon-inverter");
     expect(resolveConcreteMode("dom-walker")).toBe("dom-walker");
     expect(resolveConcreteMode("chroma-semantic")).toBe("chroma-semantic");
+    expect(resolveConcreteMode("photon-inverter", "dom-walker")).toBe("photon-inverter");
   });
 });
 
@@ -43,7 +52,7 @@ describe("shouldFastReapplySliders", () => {
     ).toBe(true);
   });
 
-  it("uses fast path when auto and dom-walker share the walker engine", () => {
+  it("uses fast path when auto and dom-walker share walker without cache", () => {
     expect(
       shouldFastReapplySliders({
         applied: true,
@@ -58,6 +67,32 @@ describe("shouldFastReapplySliders", () => {
         currentMode: "dom-walker",
         nextMode: "auto",
         darkPolicyChanged: false,
+      })
+    ).toBe(true);
+  });
+
+  it("does not fast-reapply when auto cache is chroma and next is walker", () => {
+    expect(
+      shouldFastReapplySliders({
+        applied: true,
+        currentMode: "auto",
+        nextMode: "dom-walker",
+        darkPolicyChanged: false,
+        currentCached: "chroma-semantic",
+        nextCached: "chroma-semantic",
+      })
+    ).toBe(false);
+  });
+
+  it("uses fast path for auto→auto with same cache (slider drag, no re-select)", () => {
+    expect(
+      shouldFastReapplySliders({
+        applied: true,
+        currentMode: "auto",
+        nextMode: "auto",
+        darkPolicyChanged: false,
+        currentCached: "chroma-semantic",
+        nextCached: "chroma-semantic",
       })
     ).toBe(true);
   });
@@ -143,7 +178,7 @@ describe("shouldSwitchModeOnly", () => {
     ).toBe(true);
   });
 
-  it("switches auto → photon (auto is walker concrete)", () => {
+  it("switches auto → photon without full tick (Phase 2 path)", () => {
     expect(
       shouldSwitchModeOnly({
         applied: true,
@@ -151,11 +186,25 @@ describe("shouldSwitchModeOnly", () => {
         nextMode: "photon-inverter",
         shouldApply: true,
         darkPolicyChanged: false,
+        currentCached: "dom-walker",
       })
     ).toBe(true);
   });
 
-  it("does not switch when concrete modes are equal (auto ↔ walker)", () => {
+  it("switches auto (chroma cache) → walker", () => {
+    expect(
+      shouldSwitchModeOnly({
+        applied: true,
+        currentMode: "auto",
+        nextMode: "dom-walker",
+        shouldApply: true,
+        darkPolicyChanged: false,
+        currentCached: "chroma-semantic",
+      })
+    ).toBe(true);
+  });
+
+  it("does not switch when concrete modes are equal (auto ↔ walker, no cache)", () => {
     expect(
       shouldSwitchModeOnly({
         applied: true,
@@ -234,6 +283,8 @@ describe("lifecycle decision table (mutually exclusive paths)", () => {
     nextMode: Mode;
     shouldApply: boolean;
     darkPolicyChanged: boolean;
+    currentCached?: ConcreteMode | null;
+    nextCached?: ConcreteMode | null;
   }): Path {
     if (
       shouldFastReapplySliders({
@@ -241,6 +292,8 @@ describe("lifecycle decision table (mutually exclusive paths)", () => {
         currentMode: args.currentMode,
         nextMode: args.nextMode,
         darkPolicyChanged: args.darkPolicyChanged,
+        currentCached: args.currentCached,
+        nextCached: args.nextCached,
       })
     ) {
       return "fast";
@@ -271,6 +324,19 @@ describe("lifecycle decision table (mutually exclusive paths)", () => {
         nextMode: "chroma-semantic",
         shouldApply: true,
         darkPolicyChanged: false,
+      })
+    ).toBe("switch");
+  });
+
+  it("auto → photon when applied → switch (no full tick)", () => {
+    expect(
+      decide({
+        applied: true,
+        currentMode: "auto",
+        nextMode: "photon-inverter",
+        shouldApply: true,
+        darkPolicyChanged: false,
+        currentCached: "dom-walker",
       })
     ).toBe("switch");
   });
@@ -311,7 +377,7 @@ describe("lifecycle decision table (mutually exclusive paths)", () => {
     ).toBe("tick");
   });
 
-  it("auto ↔ walker when applied → fast (same concrete engine)", () => {
+  it("auto ↔ walker when applied → fast (same concrete engine, no cache)", () => {
     expect(
       decide({
         applied: true,

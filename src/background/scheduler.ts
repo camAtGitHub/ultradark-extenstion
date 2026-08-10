@@ -68,9 +68,7 @@ export async function applyScheduleTick(): Promise<void> {
   const decision = shouldBroadcastNightReeval(hasNight, inWindow, lastNightInWindow);
   lastNightInWindow = decision.nextLast;
   if (decision.broadcast) {
-    debugSync(
-      `[Scheduler] Night window edge (inWindow=${inWindow}) — broadcasting re-eval`
-    );
+    debugSync(`[Scheduler] Night window edge (inWindow=${inWindow}) — broadcasting re-eval`);
     await notifyAllTabs();
   } else {
     debugSync("[Scheduler] Schedule disabled — no night edge, skip broadcast");

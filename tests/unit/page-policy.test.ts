@@ -625,6 +625,28 @@ describe("normalizeSiteOverride / resolveActivation", () => {
     expect(isMeaningfulSiteOverride({ override: {} })).toBe(false);
     expect(isMeaningfulSiteOverride({ activation: "night" })).toBe(true);
   });
+
+  it("treats autoWinner-only entry as meaningful", () => {
+    expect(isMeaningfulSiteOverride({ autoWinner: "dom-walker" })).toBe(true);
+    expect(isMeaningfulSiteOverride({ autoWinner: "chroma-semantic" })).toBe(true);
+    expect(isMeaningfulSiteOverride({ autoWinner: "photon-inverter" })).toBe(true);
+  });
+});
+
+describe("writeSiteOverride autoWinner merge", () => {
+  it("merge preserves override knobs when writing autoWinner only", () => {
+    const perSite: Record<string, SiteOverride> = {
+      "https://example.com": {
+        activation: "always",
+        override: { mode: "auto", brightness: 90 },
+      },
+    };
+    writeSiteOverride(perSite, "https://example.com", { autoWinner: "chroma-semantic" }, true);
+    expect(perSite["https://example.com"]?.autoWinner).toBe("chroma-semantic");
+    expect(perSite["https://example.com"]?.override?.brightness).toBe(90);
+    expect(perSite["https://example.com"]?.override?.mode).toBe("auto");
+    expect(perSite["https://example.com"]?.activation).toBe("always");
+  });
 });
 
 describe("writeSiteOverride migration", () => {
