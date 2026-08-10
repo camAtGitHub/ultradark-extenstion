@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   perSite: {},
   excludeRegex: [],
   schedule: { enabled: false, start: "22:00", end: "07:00" },
+  openSitesPopupByDefault: false,
 };
 
 export function settingsForMode(mode: Mode): Settings {

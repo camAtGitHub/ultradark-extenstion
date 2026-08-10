@@ -66,7 +66,8 @@ npm run zip
 - **MV3** service worker background: menus, schedule, messaging
 - **Content script**: CSS injection, media inversion, SPA robustness, optimizer trigger
 - **Worker**: computes contrast ratios & suggests contrast % (keeps main thread responsive)
-- **Options**: scheduling, regex editor, per-site overview
+- **Options**: scheduling, regex editor, toolbar popup preference
+- **Saved Sites** (`sites.html`): per-site activation, algorithms, and sliders
 - **Popup**: quick controls & sliders
 
 ---

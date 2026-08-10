@@ -1,4 +1,4 @@
-/* src/popup/prototype.css */
+/* src/popup/sites.css */
 
 :root {
   --page-bg: #020617;
@@ -43,7 +43,7 @@ body {
   overflow: hidden;
 }
 
-.prototype-container {
+.sites-container {
   position: relative;
   padding: 14px;
   display: flex;
@@ -55,7 +55,7 @@ body {
   backdrop-filter: blur(18px);
 }
 
-.prototype-container::before {
+.sites-container::before {
   content: "";
   position: absolute;
   inset-inline: -20%;
@@ -67,13 +67,13 @@ body {
   z-index: 0;
 }
 
-.prototype-container > * {
+.sites-container > * {
   position: relative;
   z-index: 1;
 }
 
 /* Header */
-.prototype-header {
+.sites-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -84,6 +84,15 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+/* Disable Site (left) + Save site settings (right) */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .back-link {
@@ -112,7 +121,7 @@ body {
   outline-offset: 2px;
 }
 
-.prototype-title {
+.sites-title {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -120,7 +129,7 @@ body {
   color: #e5e7eb;
 }
 
-.prototype-subtitle {
+.sites-subtitle {
   font-size: 11px;
   margin: 0;
   color: #6b7280;
@@ -175,7 +184,8 @@ body {
 /* Hide list, search, empty state when modal is open */
 body.modal-open .search-filter,
 body.modal-open .site-list-container,
-body.modal-open .empty-state {
+body.modal-open .empty-state,
+body.modal-open .list-feedback {
   visibility: hidden;
   opacity: 0;
 }
@@ -399,15 +409,17 @@ body.modal-open .empty-state {
 
 .mode-buttons {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 280px;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: 12px;
   background: rgba(15, 23, 42, 0.6);
   box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.2);
 }
 
 .mode-btn {
   border: none;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border-radius: 999px;
   background: transparent;
   color: #9ca3af;
@@ -594,7 +606,46 @@ input[type="range"]:focus {
   border-radius: 999px;
 }
 
-/* Save Indicator */
+/* Save Indicator and List-level toast (visible while browsing the site list) */
+.list-feedback {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+}
+
+.list-feedback.visible {
+  display: flex;
+}
+
+.list-feedback.list-feedback-disabled {
+  background: rgba(239, 68, 68, 0.1);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.site-card.just-added {
+  animation: site-card-flash 1.2s ease-out;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.55);
+}
+
+@keyframes site-card-flash {
+  0% {
+    background: rgba(34, 211, 238, 0.22);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
 .save-indicator {
   display: flex;
   align-items: center;
@@ -676,9 +727,18 @@ input[type="range"]:focus {
   transform: translateY(-1px);
 }
 
+/* Focus ring only for keyboard — mouse click must not leave a lingering outline */
 .action-btn:focus {
+  outline: none;
+}
+
+.action-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.action-btn.danger-btn:focus-visible {
+  outline-color: #f87171;
 }
 
 .action-btn.primary-btn {
@@ -689,4 +749,47 @@ input[type="range"]:focus {
 
 .action-btn.primary-btn:hover {
   background: #22d3ee;
+}
+
+.action-btn.danger-btn {
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.action-btn.danger-btn:hover {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+/* Activation / dark-apply radios */
+.activation-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.radio-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #e5e7eb;
+  cursor: pointer;
+}
+
+.radio-option input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.badge-night {
+  background: rgba(99, 102, 241, 0.2);
+  color: #a5b4fc;
 }

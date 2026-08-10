@@ -14,7 +14,8 @@ export const DEFAULTS: Settings = {
   skipDarkSites: true,
   perSite: {},
   excludeRegex: [],
-  schedule: { enabled: false, start: "21:00", end: "07:00" },
+  schedule: { enabled: false, start: "23:00", end: "07:00" },
+  openSitesPopupByDefault: false,
 };
 
 export const STYLE_TAG_ID = "udr-style";

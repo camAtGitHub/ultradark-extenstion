@@ -5,6 +5,8 @@
 
 import type { Settings, SiteOverride } from "../types/settings";
 import { urlExcluded } from "../utils/regex";
+import { withinWindow } from "../utils/schedule-window";
+import { lookupSiteOverride, resolveActivation } from "../utils/site-override";
 
 /**
  * Bare media file extensions as final path segment.
@@ -17,14 +19,15 @@ const MEDIA_PATH_RE =
 const HTML_CONTENT_TYPE_RE = /^(text\/html|application\/xhtml\+xml)(\s*;|$)/i;
 
 export type PagePolicy = {
-  /** Effective Settings after per-site override merge and enabled override. */
+  /** Effective Settings after per-site override merge (control bits stay from base). */
   effective: Settings;
   excluded: boolean;
   /** Per-site override blob for this origin (may be empty). */
   per: SiteOverride;
   /**
-   * True when enable/exclude policy says theme this URL:
-   * `effective.enabled && !excluded`.
+   * True when hard-gate + activation + exclude policy says theme this URL.
+   * Hard gate: global `enabled === false` ⇒ always false (master wins).
+   * Night: only inside schedule start/end (ignores schedule.enabled).
    * Does **not** include document themeability — callers must also gate with
    * `isThemeableDocument` (media / protocol skip is orthogonal to settings).
    */
@@ -105,58 +108,113 @@ export function isThemeableDocument(doc: Document = document, loc: Location = lo
   return true;
 }
 
+// Re-export shared lookup for content/optimizer consumers.
+export { lookupSiteOverride };
+
 /**
  * Merge global settings with per-site overrides and exclude rules for a URL.
  *
- * Uses `new URL(url).origin` (port-preserving) to match content-script keys —
- * not originFromUrl (which drops port).
+ * Origin keys use URL.origin (port-preserving) with dual-read fallback for
+ * older hostname-only keys (see lookupSiteOverride / isMeaningfulSiteOverride).
  *
- * `shouldApply` is enable/exclude only; pair with `isThemeableDocument` at call sites.
+ * Policy:
+ * 1. Global enabled === false → never apply (hard master gate)
+ * 2. activation disabled / exclude / regex → never apply
+ * 3. activation night → only inside schedule start/end (ignores schedule.enabled)
+ * 4. always | inherit → apply when master on
+ *
+ * Pair with `isThemeableDocument` at call sites.
+ *
+ * Optional `now` is for tests (night window). Defaults to current local time.
  */
-export function resolvePagePolicy(base: Settings, url: string): PagePolicy {
+export function resolvePagePolicy(base: Settings, url: string, now?: Date): PagePolicy {
   let per: SiteOverride = {};
-  let excluded = false;
+  let regexExcluded = false;
   const patterns = Array.isArray(base.excludeRegex) ? base.excludeRegex : [];
 
   try {
-    const origin = new URL(url).origin;
-    per = (base.perSite && base.perSite[origin]) || {};
-    const perExclude = per.exclude === true;
-    let regexExcluded = false;
+    per = lookupSiteOverride(base.perSite, url).per;
     try {
       regexExcluded = urlExcluded(url, patterns);
     } catch {
       regexExcluded = false;
     }
-    excluded = perExclude || regexExcluded;
   } catch {
-    // Bad URL: no per-site entry; still try exclude patterns if possible.
     per = {};
     try {
-      excluded = urlExcluded(url, patterns);
+      regexExcluded = urlExcluded(url, patterns);
     } catch {
-      excluded = false;
+      regexExcluded = false;
     }
   }
 
-  const override =
+  const rawOverride =
     per.override && typeof per.override === "object" && !Array.isArray(per.override)
       ? per.override
       : {};
 
-  const effective: Settings = {
-    ...base,
-    ...override,
-  };
-
-  if (typeof per.enabled === "boolean") {
-    effective.enabled = per.enabled;
+  // Strip control fields from override so they cannot flip effective.enabled
+  // while the hard gate or activation policy decides shouldApply.
+  const CONTROL_KEYS = new Set([
+    "enabled",
+    "perSite",
+    "excludeRegex",
+    "schedule",
+    "openSitesPopupByDefault",
+  ]);
+  const themeOverride: Partial<Settings> = {};
+  for (const [k, v] of Object.entries(rawOverride)) {
+    if (!CONTROL_KEYS.has(k)) {
+      (themeOverride as Record<string, unknown>)[k] = v;
+    }
   }
 
+  const effective: Settings = {
+    ...base,
+    ...themeOverride,
+    // Master control bits always come from base (diagnostics stay honest)
+    enabled: base.enabled,
+  };
+
+  const activation = resolveActivation(per);
+  const excluded = activation === "disabled" || per.exclude === true || regexExcluded === true;
+
+  // Hard gate: global master off ⇒ never theme any page.
+  if (base.enabled !== true) {
+    return {
+      effective,
+      excluded,
+      per,
+      shouldApply: false,
+    };
+  }
+
+  if (excluded) {
+    return {
+      effective,
+      excluded: true,
+      per,
+      shouldApply: false,
+    };
+  }
+
+  if (activation === "night") {
+    const start = base.schedule?.start ?? "23:00";
+    const end = base.schedule?.end ?? "07:00";
+    const inWindow = withinWindow(start, end, now ?? new Date());
+    return {
+      effective,
+      excluded: false,
+      per,
+      shouldApply: inWindow,
+    };
+  }
+
+  // inherit | always → apply when master on
   return {
     effective,
-    excluded,
+    excluded: false,
     per,
-    shouldApply: effective.enabled && !excluded,
+    shouldApply: true,
   };
 }

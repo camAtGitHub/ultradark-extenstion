@@ -143,11 +143,11 @@ describe("runEarlyBootstrap", () => {
     expect(document.documentElement.getAttribute(EARLY_ATTR)).toBe("1");
   });
 
-  it("keeps shield when global off but per-site force-on", async () => {
+  it("gates off when global off even if per-site always (master hard gate)", async () => {
     const get = vi.fn().mockResolvedValue({
       settings: {
         enabled: false,
-        perSite: { "https://example.com": { enabled: true } },
+        perSite: { "https://example.com": { enabled: true, activation: "always" } },
         excludeRegex: [],
       },
     });
@@ -157,14 +157,10 @@ describe("runEarlyBootstrap", () => {
 
     runEarlyBootstrap(document, window.location);
     await vi.waitFor(() => {
-      expect(get).toHaveBeenCalled();
+      expect(document.documentElement.getAttribute(EARLY_ATTR)).toBe("gated-off");
     });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(document.getElementById(SHIELD_ID)).not.toBeNull();
-    expect(document.getElementById(PREINJECT_ID)).not.toBeNull();
-    expect(document.documentElement.getAttribute(EARLY_ATTR)).toBe("1");
+    expect(document.getElementById(SHIELD_ID)).toBeNull();
+    expect(document.getElementById(PREINJECT_ID)).toBeNull();
   });
 
   it("is idempotent when already bootstrapped", () => {

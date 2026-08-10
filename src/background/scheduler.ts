@@ -1,46 +1,83 @@
 // File: src/background/scheduler.ts
 import { getSettings, setSettings } from "../utils/storage";
+import { withinWindow } from "../utils/schedule-window";
+import { resolveActivation, shouldBroadcastNightReeval } from "../utils/site-override";
+import { debugSync } from "../utils/logger";
 
-/** Returns true if now is within [start, end) for local time; handles overnight windows. */
-export function withinWindow(start: string, end: string, now = new Date()): boolean {
-  const [sh, sm] = start.split(":").map(Number);
-  const [eh, em] = end.split(":").map(Number);
-  const s = new Date(now),
-    e = new Date(now);
-  s.setHours(sh, sm || 0, 0, 0);
-  e.setHours(eh, em || 0, 0, 0);
+// Re-export pure helper so existing imports from scheduler keep working.
+export { withinWindow };
 
-  if (e <= s) {
-    // overnight window, e.g., 21:00 -> 07:00
-    return now >= s || now < e;
-  }
-  return now >= s && now < e;
-}
+/** Last observed in-window state for night re-eval edge detection (null = unset). */
+let lastNightInWindow: boolean | null = null;
 
-export async function applyScheduleTick() {
-  console.log("[UltraDark][Scheduler] Running schedule check");
-  const s = await getSettings();
-  if (!s.schedule?.enabled) {
-    console.log("[UltraDark][Scheduler] Schedule disabled, skipping");
-    return;
-  }
-  const inWindow = withinWindow(s.schedule.start, s.schedule.end);
-  console.log(
-    `[UltraDark][Scheduler] Time window ${s.schedule.start}-${s.schedule.end}, inWindow: ${inWindow}, current enabled: ${s.enabled}`
-  );
-  // Only auto-toggle the global 'enabled' bit when schedule is enabled.
-  const nextEnabled = inWindow;
-  if (nextEnabled !== s.enabled) {
-    console.log(`[UltraDark][Scheduler] Changing enabled from ${s.enabled} to ${nextEnabled}`);
-    s.enabled = nextEnabled;
-    await setSettings(s);
-    // inform all tabs to refresh
+async function notifyAllTabs(): Promise<void> {
+  try {
     const tabs = await browser.tabs.query({});
-    console.log(`[UltraDark][Scheduler] Notifying ${tabs.length} tabs`);
+    debugSync(`[Scheduler] Notifying ${tabs.length} tabs`);
     for (const t of tabs) {
       if (t.id) browser.tabs.sendMessage(t.id, { type: "udr:settings-updated" }).catch(() => {});
     }
-  } else {
-    console.log("[UltraDark][Scheduler] No change needed");
+  } catch {
+    // ignore
   }
+}
+
+export function hasNightActivationSites(
+  perSite: Record<string, { activation?: string; enabled?: boolean; exclude?: boolean }>
+): boolean {
+  for (const conf of Object.values(perSite || {})) {
+    if (resolveActivation(conf) === "night") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Minute tick:
+ * - If schedule.enabled: flip global enabled from time window; notify on change.
+ * - If schedule disabled but any site uses activation "night": broadcast only
+ *   when the in-window edge transitions (not every minute).
+ */
+export async function applyScheduleTick(): Promise<void> {
+  debugSync("[Scheduler] Running schedule check");
+  const s = await getSettings();
+  const inWindow = withinWindow(s.schedule.start, s.schedule.end);
+  debugSync(
+    `[Scheduler] Time window ${s.schedule.start}-${s.schedule.end}, inWindow: ${inWindow}, schedule.enabled: ${s.schedule?.enabled}, current enabled: ${s.enabled}`
+  );
+
+  if (s.schedule?.enabled) {
+    // Auto-toggle the global 'enabled' bit when schedule is enabled.
+    const nextEnabled = inWindow;
+    if (nextEnabled !== s.enabled) {
+      debugSync(`[Scheduler] Changing enabled from ${s.enabled} to ${nextEnabled}`);
+      s.enabled = nextEnabled;
+      await setSettings(s);
+      await notifyAllTabs();
+    } else {
+      debugSync("[Scheduler] No global enabled change needed");
+    }
+    // Keep night edge state aligned when global schedule drives the window
+    lastNightInWindow = inWindow;
+    return;
+  }
+
+  // Schedule master off: night-only sites need boundary re-evaluation only on edges.
+  const hasNight = hasNightActivationSites(s.perSite);
+  const decision = shouldBroadcastNightReeval(hasNight, inWindow, lastNightInWindow);
+  lastNightInWindow = decision.nextLast;
+  if (decision.broadcast) {
+    debugSync(
+      `[Scheduler] Night window edge (inWindow=${inWindow}) — broadcasting re-eval`
+    );
+    await notifyAllTabs();
+  } else {
+    debugSync("[Scheduler] Schedule disabled — no night edge, skip broadcast");
+  }
+}
+
+/** Test helper: reset edge-detect state between unit cases. */
+export function resetNightInWindowState(): void {
+  lastNightInWindow = null;
 }

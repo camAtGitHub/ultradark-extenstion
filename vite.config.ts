@@ -3,6 +3,8 @@ import { copyFileSync, readFileSync, writeFileSync, mkdirSync, existsSync, readd
 import { resolve } from "path";
 
 export default defineConfig({
+  // Relative asset URLs so Firefox extension pages resolve under moz-extension://
+  base: "./",
   build: {
     outDir: "dist",
     emptyOutDir: true,
@@ -12,7 +14,7 @@ export default defineConfig({
       input: {
         popup: "src/popup/index.html",
         options: "src/options/index.html",
-        prototype: "src/popup/prototype.html",
+        sites: "src/popup/sites.html",
       },
       output: {
         entryFileNames: "src/[name]/index.js",

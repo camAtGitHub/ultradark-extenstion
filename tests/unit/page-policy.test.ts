@@ -1,6 +1,6 @@
 // tests/unit/page-policy.test.ts
 //
-// Shared page policy: document themeability + enable/exclude merge.
+// Shared page policy: document themeability + enable/exclude/activation merge.
 // Imports production exports only — no mirrored merge logic.
 //
 // Residual: full index.ts storage-fail abort is not unit-imported (worker side
@@ -15,6 +15,19 @@ import {
 } from "../../src/content/page-policy";
 import type { Settings, SiteOverride } from "../../src/types/settings";
 import { DEFAULTS } from "../../src/utils/defaults";
+import { withinWindow } from "../../src/utils/schedule-window";
+import {
+  deleteSiteOverride,
+  isAlwaysApplyDark,
+  isMeaningfulSiteOverride,
+  lookupSiteOverride,
+  normalizeSiteOverride,
+  originsDualMatch,
+  resolveActivation,
+  shouldBroadcastNightReeval,
+  writeSiteOverride,
+} from "../../src/utils/site-override";
+import { originFromUrl } from "../../src/utils/storage";
 
 function baseSettings(overrides: Partial<Settings> = {}): Settings {
   return {
@@ -22,6 +35,7 @@ function baseSettings(overrides: Partial<Settings> = {}): Settings {
     ...overrides,
     perSite: overrides.perSite ?? {},
     excludeRegex: overrides.excludeRegex ?? [],
+    schedule: overrides.schedule ?? { ...DEFAULTS.schedule },
   };
 }
 
@@ -185,28 +199,52 @@ describe("resolvePagePolicy", () => {
     expect(effective.enabled).toBe(true);
   });
 
-  it("per-site enabled: false → shouldApply false", () => {
-    const { shouldApply, effective } = resolvePagePolicy(
+  it("per-site activation disabled → shouldApply false", () => {
+    const { shouldApply, excluded } = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        perSite: { "https://example.com": { activation: "disabled" } },
+      }),
+      url
+    );
+    expect(shouldApply).toBe(false);
+    expect(excluded).toBe(true);
+  });
+
+  it("legacy per-site enabled: false alone is inherit (not force-off)", () => {
+    // Old options "Use global setting" wrote enabled:false without exclude.
+    const { shouldApply } = resolvePagePolicy(
       baseSettings({
         enabled: true,
         perSite: { "https://example.com": { enabled: false } },
       }),
       url
     );
-    expect(shouldApply).toBe(false);
-    expect(effective.enabled).toBe(false);
+    expect(shouldApply).toBe(true);
   });
 
-  it("per-site enabled: true while global false → shouldApply true", () => {
-    const { shouldApply, effective } = resolvePagePolicy(
+  it("global off + per-site always → shouldApply false (master hard gate)", () => {
+    const { shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: false,
+        perSite: {
+          "https://example.com": { activation: "always", enabled: true },
+        },
+      }),
+      url
+    );
+    expect(shouldApply).toBe(false);
+  });
+
+  it("legacy per-site enabled: true while global false → shouldApply false", () => {
+    const { shouldApply } = resolvePagePolicy(
       baseSettings({
         enabled: false,
         perSite: { "https://example.com": { enabled: true } },
       }),
       url
     );
-    expect(shouldApply).toBe(true);
-    expect(effective.enabled).toBe(true);
+    expect(shouldApply).toBe(false);
   });
 
   it("per-site exclude → excluded true, shouldApply false", () => {
@@ -221,17 +259,16 @@ describe("resolvePagePolicy", () => {
     expect(shouldApply).toBe(false);
   });
 
-  it("exclude wins over per-site enabled: true", () => {
-    const { shouldApply, excluded, effective } = resolvePagePolicy(
+  it("exclude wins over per-site always", () => {
+    const { shouldApply, excluded } = resolvePagePolicy(
       baseSettings({
-        enabled: false,
+        enabled: true,
         perSite: {
-          "https://example.com": { enabled: true, exclude: true },
+          "https://example.com": { activation: "always", exclude: true },
         },
       }),
       url
     );
-    expect(effective.enabled).toBe(true);
     expect(excluded).toBe(true);
     expect(shouldApply).toBe(false);
   });
@@ -246,6 +283,60 @@ describe("resolvePagePolicy", () => {
     );
     expect(excluded).toBe(true);
     expect(shouldApply).toBe(false);
+  });
+
+  it("activation always + global on → shouldApply true", () => {
+    const { shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        perSite: { "https://example.com": { activation: "always" } },
+      }),
+      url
+    );
+    expect(shouldApply).toBe(true);
+  });
+
+  it("activation night outside window → shouldApply false", () => {
+    // 23:00–07:00 overnight; 12:00 local is outside
+    const noon = new Date(2026, 0, 15, 12, 0, 0);
+    const { shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        schedule: { enabled: false, start: "23:00", end: "07:00" },
+        perSite: { "https://example.com": { activation: "night" } },
+      }),
+      url,
+      noon
+    );
+    expect(shouldApply).toBe(false);
+  });
+
+  it("activation night inside window → shouldApply true (ignores schedule.enabled)", () => {
+    const night = new Date(2026, 0, 15, 23, 30, 0);
+    const { shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        schedule: { enabled: false, start: "23:00", end: "07:00" },
+        perSite: { "https://example.com": { activation: "night" } },
+      }),
+      url,
+      night
+    );
+    expect(shouldApply).toBe(true);
+  });
+
+  it("activation night early morning still inside overnight window", () => {
+    const early = new Date(2026, 0, 16, 6, 0, 0);
+    const { shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        schedule: { enabled: false, start: "23:00", end: "07:00" },
+        perSite: { "https://example.com": { activation: "night" } },
+      }),
+      url,
+      early
+    );
+    expect(shouldApply).toBe(true);
   });
 
   it("per.override merges into effective (brightness etc.)", () => {
@@ -309,27 +400,109 @@ describe("resolvePagePolicy", () => {
     expect(shouldApply).toBe(false);
   });
 
-  it("uses port-preserving origin for perSite keys (not originFromUrl)", () => {
+  it("uses port-preserving origin for perSite keys", () => {
     const portUrl = "https://example.com:8443/app";
     const withPort = resolvePagePolicy(
       baseSettings({
-        enabled: false,
-        perSite: { "https://example.com:8443": { enabled: true } },
+        enabled: true,
+        perSite: { "https://example.com:8443": { activation: "always" } },
       }),
       portUrl
     );
     expect(withPort.shouldApply).toBe(true);
-    expect(withPort.effective.enabled).toBe(true);
+    expect(withPort.per.activation).toBe("always");
+  });
 
-    // Key without port must not match a ported URL
-    const withoutPortKey = resolvePagePolicy(
+  it("dual-reads legacy hostname-only keys for non-default ports", () => {
+    const portUrl = "https://example.com:8443/app";
+    // Pre-unification writers stored protocol//hostname without port
+    const policy = resolvePagePolicy(
       baseSettings({
-        enabled: false,
-        perSite: { "https://example.com": { enabled: true } },
+        enabled: true,
+        perSite: { "https://example.com": { activation: "disabled" } },
       }),
       portUrl
     );
-    expect(withoutPortKey.shouldApply).toBe(false);
+    expect(policy.per.activation).toBe("disabled");
+    expect(policy.shouldApply).toBe(false);
+  });
+
+  it("empty {} at canonical does not block legacy dual-read", () => {
+    const portUrl = "https://example.com:8443/app";
+    const policy = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        perSite: {
+          "https://example.com:8443": {},
+          "https://example.com": { activation: "disabled", override: { brightness: 70 } },
+        },
+      }),
+      portUrl
+    );
+    expect(policy.per.activation).toBe("disabled");
+    expect(policy.effective.brightness).toBe(70);
+    expect(policy.shouldApply).toBe(false);
+  });
+
+  it("prefers meaningful canonical origin when both keys exist", () => {
+    const portUrl = "https://example.com:8443/app";
+    const policy = resolvePagePolicy(
+      baseSettings({
+        enabled: true,
+        perSite: {
+          "https://example.com:8443": { activation: "always", override: { brightness: 50 } },
+          "https://example.com": { activation: "disabled", override: { brightness: 90 } },
+        },
+      }),
+      portUrl
+    );
+    expect(policy.per.activation).toBe("always");
+    expect(policy.effective.brightness).toBe(50);
+    expect(policy.shouldApply).toBe(true);
+  });
+
+  it("hard gate × night inside window still false when master off", () => {
+    const night = new Date(2026, 0, 15, 23, 30, 0);
+    const { shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: false,
+        schedule: { enabled: false, start: "23:00", end: "07:00" },
+        perSite: { "https://example.com": { activation: "night" } },
+      }),
+      url,
+      night
+    );
+    expect(shouldApply).toBe(false);
+  });
+
+  it("activation night works when schedule.enabled is true", () => {
+    const night = new Date(2026, 0, 15, 23, 30, 0);
+    const noon = new Date(2026, 0, 15, 12, 0, 0);
+    const base = baseSettings({
+      enabled: true,
+      schedule: { enabled: true, start: "23:00", end: "07:00" },
+      perSite: { "https://example.com": { activation: "night" } },
+    });
+    expect(resolvePagePolicy(base, url, night).shouldApply).toBe(true);
+    expect(resolvePagePolicy(base, url, noon).shouldApply).toBe(false);
+  });
+
+  it("override.enabled does not flip effective.enabled under hard gate", () => {
+    const { effective, shouldApply } = resolvePagePolicy(
+      baseSettings({
+        enabled: false,
+        perSite: {
+          "https://example.com": {
+            activation: "always",
+            override: { enabled: true, brightness: 80 },
+          },
+        },
+      }),
+      url
+    );
+    expect(shouldApply).toBe(false);
+    expect(effective.enabled).toBe(false);
+    expect(effective.brightness).toBe(80);
   });
 
   it("coerces non-array excludeRegex without throwing", () => {
@@ -355,9 +528,222 @@ describe("resolvePagePolicy", () => {
   });
 });
 
+describe("withinWindow", () => {
+  it("overnight 23:00–07:00 includes late night", () => {
+    const t = new Date(2026, 0, 15, 23, 30, 0);
+    expect(withinWindow("23:00", "07:00", t)).toBe(true);
+  });
+
+  it("overnight 23:00–07:00 includes early morning", () => {
+    const t = new Date(2026, 0, 16, 6, 59, 0);
+    expect(withinWindow("23:00", "07:00", t)).toBe(true);
+  });
+
+  it("overnight 23:00–07:00 excludes midday", () => {
+    const t = new Date(2026, 0, 15, 12, 0, 0);
+    expect(withinWindow("23:00", "07:00", t)).toBe(false);
+  });
+
+  it("overnight ends at end (exclusive)", () => {
+    const t = new Date(2026, 0, 16, 7, 0, 0);
+    expect(withinWindow("23:00", "07:00", t)).toBe(false);
+  });
+
+  it("start is inclusive", () => {
+    const t = new Date(2026, 0, 15, 23, 0, 0);
+    expect(withinWindow("23:00", "07:00", t)).toBe(true);
+  });
+
+  it("same-day window: start inclusive, end exclusive", () => {
+    const atStart = new Date(2026, 0, 15, 9, 0, 0);
+    const inside = new Date(2026, 0, 15, 10, 0, 0);
+    const atEnd = new Date(2026, 0, 15, 17, 0, 0);
+    const outside = new Date(2026, 0, 15, 18, 0, 0);
+    expect(withinWindow("09:00", "17:00", atStart)).toBe(true);
+    expect(withinWindow("09:00", "17:00", inside)).toBe(true);
+    expect(withinWindow("09:00", "17:00", atEnd)).toBe(false);
+    expect(withinWindow("09:00", "17:00", outside)).toBe(false);
+  });
+
+  it("invalid times fall back to 23:00–07:00", () => {
+    const night = new Date(2026, 0, 15, 23, 30, 0);
+    const noon = new Date(2026, 0, 15, 12, 0, 0);
+    expect(withinWindow("bad", "xx", night)).toBe(true);
+    expect(withinWindow("bad", "xx", noon)).toBe(false);
+  });
+});
+
+describe("normalizeSiteOverride / resolveActivation", () => {
+  it("maps exclude → disabled", () => {
+    const n = normalizeSiteOverride({ exclude: true });
+    expect(n.activation).toBe("disabled");
+    expect(resolveActivation(n)).toBe("disabled");
+  });
+
+  it("maps enabled: true → always", () => {
+    const n = normalizeSiteOverride({ enabled: true });
+    expect(n.activation).toBe("always");
+    expect(resolveActivation(n)).toBe("always");
+  });
+
+  it("does not map enabled: false alone to disabled", () => {
+    const n = normalizeSiteOverride({ enabled: false, exclude: false });
+    expect(n.activation).toBeUndefined();
+    expect(resolveActivation(n)).toBe("inherit");
+  });
+
+  it("maps forceDarkMode → always-apply", () => {
+    const n = normalizeSiteOverride({ forceDarkMode: true });
+    expect(n.darkApply).toBe("always-apply");
+  });
+
+  it("keeps explicit activation over legacy", () => {
+    const n = normalizeSiteOverride({
+      activation: "night",
+      enabled: true,
+      exclude: false,
+    });
+    expect(n.activation).toBe("night");
+  });
+
+  it("exclude wins over enabled: true for resolveActivation", () => {
+    expect(resolveActivation({ enabled: true, exclude: true })).toBe("disabled");
+  });
+
+  it("does not overwrite explicit skip-dark with forceDarkMode", () => {
+    const n = normalizeSiteOverride({
+      darkApply: "skip-dark",
+      forceDarkMode: true,
+    });
+    expect(n.darkApply).toBe("skip-dark");
+    expect(isAlwaysApplyDark(n)).toBe(false);
+  });
+
+  it("treats empty object as non-meaningful", () => {
+    expect(isMeaningfulSiteOverride({})).toBe(false);
+    expect(isMeaningfulSiteOverride(undefined)).toBe(false);
+    expect(isMeaningfulSiteOverride({ override: {} })).toBe(false);
+    expect(isMeaningfulSiteOverride({ activation: "night" })).toBe(true);
+  });
+});
+
+describe("writeSiteOverride migration", () => {
+  it("writes canonical and deletes legacy hostname key", () => {
+    const perSite: Record<string, { activation?: string; override?: { brightness?: number } }> = {
+      "https://example.com": { activation: "always", override: { brightness: 80 } },
+    };
+    const key = writeSiteOverride(
+      perSite,
+      "https://example.com:8443/x",
+      { activation: "night", override: { brightness: 90 } },
+      false
+    );
+    expect(key).toBe("https://example.com:8443");
+    expect(perSite["https://example.com:8443"]?.activation).toBe("night");
+    expect(perSite["https://example.com:8443"]?.override?.brightness).toBe(90);
+    expect(perSite["https://example.com"]).toBeUndefined();
+  });
+
+  it("lookup prefers origin over legacy when both meaningful", () => {
+    const perSite = {
+      "https://example.com:8443": { activation: "always" as const },
+      "https://example.com": { activation: "disabled" as const },
+    };
+    const looked = lookupSiteOverride(perSite, "https://example.com:8443/app");
+    expect(looked.foundKey).toBe("https://example.com:8443");
+    expect(looked.per.activation).toBe("always");
+  });
+
+  it("deleteSiteOverride removes both canonical and legacy keys", () => {
+    const perSite: Record<string, { activation?: string }> = {
+      "https://example.com:8443": { activation: "always" },
+      "https://example.com": { activation: "disabled" },
+    };
+    deleteSiteOverride(perSite, "https://example.com:8443/app");
+    expect(perSite["https://example.com:8443"]).toBeUndefined();
+    expect(perSite["https://example.com"]).toBeUndefined();
+  });
+});
+
+describe("originsDualMatch", () => {
+  it("matches exact and same canonical origin", () => {
+    expect(originsDualMatch("https://a.com", "https://a.com")).toBe(true);
+    expect(originsDualMatch("https://a.com:8443/x", "https://a.com:8443")).toBe(true);
+  });
+
+  it("matches pure hostname-only legacy ↔ ported origin", () => {
+    expect(originsDualMatch("http://localhost", "http://localhost:3000")).toBe(true);
+    expect(originsDualMatch("http://localhost:3000", "http://localhost")).toBe(true);
+    expect(originsDualMatch("https://example.com", "https://example.com:8443")).toBe(true);
+  });
+
+  it("does not match two distinct ported origins on the same host", () => {
+    expect(originsDualMatch("http://localhost:3000", "http://localhost:5173")).toBe(false);
+    expect(originsDualMatch("https://example.com:8443", "https://example.com:9443")).toBe(false);
+  });
+
+  it("does not match unrelated hosts", () => {
+    expect(originsDualMatch("http://localhost:3000", "http://other:3000")).toBe(false);
+    expect(originsDualMatch(null, "http://localhost")).toBe(false);
+  });
+});
+
+describe("shouldBroadcastNightReeval", () => {
+  it("broadcasts on first observation and window edges only", () => {
+    const first = shouldBroadcastNightReeval(true, true, null);
+    expect(first.broadcast).toBe(true);
+    expect(first.nextLast).toBe(true);
+
+    const same = shouldBroadcastNightReeval(true, true, true);
+    expect(same.broadcast).toBe(false);
+    expect(same.nextLast).toBe(true);
+
+    const edge = shouldBroadcastNightReeval(true, false, true);
+    expect(edge.broadcast).toBe(true);
+    expect(edge.nextLast).toBe(false);
+  });
+
+  it("no broadcast without night sites; resets last", () => {
+    const r = shouldBroadcastNightReeval(false, true, true);
+    expect(r.broadcast).toBe(false);
+    expect(r.nextLast).toBe(null);
+  });
+});
+
+describe("isAlwaysApplyDark", () => {
+  it("always-apply wins", () => {
+    expect(isAlwaysApplyDark({ darkApply: "always-apply" })).toBe(true);
+  });
+
+  it("explicit skip-dark beats legacy forceDarkMode", () => {
+    expect(isAlwaysApplyDark({ darkApply: "skip-dark", forceDarkMode: true })).toBe(false);
+  });
+
+  it("legacy forceDarkMode when darkApply missing", () => {
+    expect(isAlwaysApplyDark({ forceDarkMode: true })).toBe(true);
+    expect(isAlwaysApplyDark({ forceDarkMode: false })).toBe(false);
+    expect(isAlwaysApplyDark({})).toBe(false);
+  });
+});
+
+describe("originFromUrl", () => {
+  it("preserves non-default ports (URL.origin)", () => {
+    expect(originFromUrl("https://example.com:8443/app")).toBe("https://example.com:8443");
+    expect(originFromUrl("https://example.com/app")).toBe("https://example.com");
+  });
+});
+
 describe("onSettingsLoadFailure", () => {
   it("early leaves optimistic shell; main aborts", () => {
     expect(onSettingsLoadFailure("early")).toBe("leave-optimistic");
     expect(onSettingsLoadFailure("main")).toBe("abort");
+  });
+});
+
+describe("DEFAULTS schedule", () => {
+  it("uses 23:00–07:00 and openSitesPopupByDefault false", () => {
+    expect(DEFAULTS.schedule.start).toBe("23:00");
+    expect(DEFAULTS.schedule.end).toBe("07:00");
+    expect(DEFAULTS.openSitesPopupByDefault).toBe(false);
   });
 });

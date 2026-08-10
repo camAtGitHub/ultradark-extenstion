@@ -11,12 +11,30 @@ export interface Schedule {
   start: string; // "22:00"
   end: string; // "07:00"
 }
+
+/** When/if this site themes (relative to global master + schedule window). */
+export type SiteActivation = "disabled" | "always" | "night";
+
+/** skip-dark = respect dark detection; always-apply = force even on dark sites */
+export type SiteDarkApply = "skip-dark" | "always-apply";
+
 export interface SiteOverride {
+  /** When/if this site themes (relative to global master + schedule window). */
+  activation?: SiteActivation;
+  /** Dark-site handling for this origin. Default: inherit global skipDarkSites. */
+  darkApply?: SiteDarkApply;
+  /**
+   * Theme knobs for this origin. Prefer only: mode, brightness, contrast,
+   * sepia, grayscale, blueShift. Shallow-merged over global Settings.
+   */
+  override?: Partial<Settings>;
+
+  // --- legacy (migrate then stop writing) ---
   enabled?: boolean;
   exclude?: boolean;
-  override?: Partial<Settings>;
-  forceDarkMode?: boolean; // Force UltraDark even if site is detected as dark
+  forceDarkMode?: boolean;
 }
+
 export interface Settings {
   enabled: boolean;
   mode: Mode;
@@ -31,11 +49,18 @@ export interface Settings {
   perSite: Record<string, SiteOverride>;
   excludeRegex: string[];
   schedule: Schedule;
+  /**
+   * When true, toolbar opens sites.html; else index.html.
+   * Applied via browser.browserAction.setPopup in background.
+   */
+  openSitesPopupByDefault: boolean;
 }
+
 export interface OptimizerSample {
   fg: string;
   bg: string;
 }
+
 export interface OptimizerResult {
   suggestedContrast: number; // 50..200
 }

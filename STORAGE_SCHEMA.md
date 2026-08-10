@@ -2,6 +2,9 @@
 
 This document describes all keys and data structures used by UltraDark Reader in browser storage APIs.
 
+> **Authoritative source:** `src/types/settings.d.ts` and `src/utils/defaults.ts` (Phase 1 sites schema).  
+> Do not copy stale mode names (`architect` / `surgeon`) from older docs.
+
 ## Storage Types
 
 UltraDark Reader uses two browser storage APIs:
@@ -17,14 +20,14 @@ UltraDark Reader uses two browser storage APIs:
 
 **Type:** `Settings` object
 
-**Purpose:** Stores all main extension configuration including global theme settings, per-site overrides, exclusion rules, and scheduling.
+**Purpose:** Stores all main extension configuration including global theme settings, per-site overrides, exclusion rules, scheduling, and toolbar popup preference.
 
 **Structure:**
 
 ```typescript
 {
-  enabled: boolean,           // Global on/off switch for the extension
-  mode: "architect" | "surgeon",  // Theme application method
+  enabled: boolean,           // Global master on/off — false ⇒ never theme any page
+  mode: Mode,                 // See Mode union below
   amoled: boolean,            // Use pure black (#000) for AMOLED displays
   brightness: number,         // 0-100: Brightness adjustment percentage
   contrast: number,           // 50-200: Contrast adjustment percentage
@@ -32,33 +35,57 @@ UltraDark Reader uses two browser storage APIs:
   grayscale: number,          // 0-100: Grayscale filter percentage
   blueShift: number,          // 0-100: Blue light reduction (hue rotation)
   optimizerEnabled: boolean,  // Enable dynamic contrast optimizer
-  skipDarkSites: boolean,   // Skip dark theme on sites already dark
-  perSite: {                  // Per-site override configuration
-    "[origin]": {
-      enabled?: boolean,      // Force on/off for this site
-      exclude?: boolean,      // Exclude this site from theming
-      override?: Partial<Settings>,  // Site-specific theme settings
-      forceDarkMode?: boolean  // Apply theme even if site is detected as dark
-    }
+  skipDarkSites: boolean,     // Skip theme when site is already dark
+  perSite: {                  // Per-origin override configuration
+    "[origin]": SiteOverride  // Keys: URL.origin (port-preserving)
   },
   excludeRegex: string[],     // Regex patterns to exclude URLs
-  schedule: {                 // Automatic scheduling
-    enabled: boolean,         // Enable automatic scheduling
-    start: string,            // Start time (24h format, e.g., "21:00")
-    end: string               // End time (24h format, e.g., "07:00")
-  }
+  schedule: {
+    enabled: boolean,         // When true, flips global enabled from time window
+    start: string,            // "HH:MM" local time
+    end: string               // "HH:MM" local time (overnight-aware)
+  },
+  openSitesPopupByDefault: boolean  // Toolbar opens sites.html when true
 }
 ```
 
-**Default Values:**
+**Mode union (five algorithms):**
+
+```typescript
+type Mode =
+  | "photon-inverter"
+  | "dom-walker"
+  | "chroma-semantic"
+  | "oklch-cascade"
+  | "perceptual-remap";
+```
+
+**SiteOverride:**
+
+```typescript
+type SiteActivation = "disabled" | "always" | "night";
+type SiteDarkApply = "skip-dark" | "always-apply";
+
+interface SiteOverride {
+  activation?: SiteActivation; // preferred
+  darkApply?: SiteDarkApply; // preferred
+  override?: Partial<Settings>; // mode + slider knobs
+  // legacy (still read/migrated; new UI writes activation/darkApply):
+  enabled?: boolean;
+  exclude?: boolean;
+  forceDarkMode?: boolean;
+}
+```
+
+**Default Values** (`DEFAULTS` — new installs only; existing stored keys are preserved):
 
 ```javascript
 {
   enabled: true,
-  mode: "architect",
+  mode: "photon-inverter",
   amoled: false,
-  brightness: 90,
-  contrast: 110,
+  brightness: 100,
+  contrast: 105,
   sepia: 0,
   grayscale: 0,
   blueShift: 0,
@@ -66,7 +93,8 @@ UltraDark Reader uses two browser storage APIs:
   skipDarkSites: true,
   perSite: {},
   excludeRegex: [],
-  schedule: { enabled: false, start: "21:00", end: "07:00" }
+  schedule: { enabled: false, start: "23:00", end: "07:00" },
+  openSitesPopupByDefault: false
 }
 ```
 
@@ -75,28 +103,31 @@ UltraDark Reader uses two browser storage APIs:
 ```javascript
 {
   enabled: true,
-  mode: "architect",
+  mode: "photon-inverter",
   amoled: false,
-  brightness: 85,
-  contrast: 120,
-  sepia: 5,
+  brightness: 100,
+  contrast: 105,
+  sepia: 0,
   grayscale: 0,
-  blueShift: 15,
+  blueShift: 0,
   optimizerEnabled: true,
   skipDarkSites: true,
   perSite: {
     "https://github.com": {
-      enabled: true,
-      forceDarkMode: false
+      activation: "always",
+      darkApply: "skip-dark",
+      override: {
+        mode: "chroma-semantic",
+        brightness: 95,
+        contrast: 110
+      }
     },
-    "https://stackoverflow.com": {
-      exclude: true
+    "https://news.example.com": {
+      activation: "night",
+      darkApply: "always-apply"
     },
     "https://example.com": {
-      override: {
-        brightness: 100,
-        contrast: 90
-      }
+      activation: "disabled"
     }
   },
   excludeRegex: [
@@ -104,28 +135,26 @@ UltraDark Reader uses two browser storage APIs:
     "localhost"
   ],
   schedule: {
-    enabled: true,
-    start: "20:00",
-    end: "08:00"
-  }
+    enabled: false,
+    start: "23:00",
+    end: "07:00"
+  },
+  openSitesPopupByDefault: false
 }
 ```
 
 **What it affects:**
 
-- **enabled**: Controls whether dark theme is applied globally
-- **mode**: Determines theme algorithm:
-  - `architect`: CSS-based declarative approach (fast, efficient)
-  - `surgeon`: DOM traversal approach (more compatible, slower)
-- **amoled**: Changes background from `#1a1a1a` to pure `#000000`
-- **brightness**: Adjusts overall page brightness
-- **contrast**: Adjusts color contrast
-- **sepia/grayscale/blueShift**: Apply color filters
-- **optimizerEnabled**: Activates web worker for dynamic contrast optimization
-- **skipDarkSites**: Prevents applying theme to sites already using dark mode
-- **perSite**: Site-specific overrides by origin (protocol + hostname)
+- **enabled**: Master switch. When `false`, **no** page is themed (per-site cannot force on).
+- **mode**: Theme algorithm (`photon-inverter`, `dom-walker`, `chroma-semantic`, `oklch-cascade`, `perceptual-remap`)
+- **amoled**: Changes background toward pure black where supported
+- **brightness / contrast / sepia / grayscale / blueShift**: Slider knobs
+- **optimizerEnabled**: Web worker contrast optimizer
+- **skipDarkSites**: Global dark-site detection (overridden per-site by `darkApply`)
+- **perSite**: Origin-keyed overrides written from Saved Sites popup / context menus
 - **excludeRegex**: URL patterns to exclude from theming
-- **schedule**: Automatically enable/disable theme based on time of day
+- **schedule**: When `enabled`, mutates global `enabled` from start/end window. Per-site `activation: "night"` uses start/end **even if** `schedule.enabled` is false.
+- **openSitesPopupByDefault**: `browser.browserAction.setPopup` path (`src/popup/sites.html` vs `src/popup/index.html`)
 
 ---
 
@@ -139,26 +168,6 @@ UltraDark Reader uses two browser storage APIs:
 
 **Default Value:** `false`
 
-**Example Value:** `true`
-
-**What it affects:**
-
-- When `true`: All debug logs are output to console with `[UltraDark]` prefix
-- When `false`: Only info, warn, and error logs are shown (no debug logs)
-- Debug logs include:
-  - Content script initialization and settings updates
-  - CSS/DOM modification details (before/after values)
-  - Color inversion calculations (surgeon mode)
-  - Site classification logic (dark site detection)
-  - Background script events (context menu, alarms, messages)
-  - Optimizer worker messages
-
-**Usage:**
-
-- Set via the "Enable debug logging" toggle in Options page
-- Changes are immediately broadcast to all tabs and background script
-- Useful for diagnosing theme application issues and performance problems
-
 ---
 
 ## Storage Access Patterns
@@ -167,7 +176,7 @@ UltraDark Reader uses two browser storage APIs:
 
 ```typescript
 import { getSettings } from "../utils/storage";
-const settings = await getSettings(); // Returns merged Settings with defaults
+const settings = await getSettings(); // Merged with DEFAULTS + normalized perSite
 ```
 
 ### Writing Settings
@@ -184,37 +193,45 @@ import { updateSettings } from "../utils/storage";
 await updateSettings({ brightness: 95 }); // Updates only specified fields
 ```
 
-### Debug Mode
+### Origin keys
 
 ```typescript
-// Read
-const result = await browser.storage.local.get("isDebugMode");
-const isDebug = result.isDebugMode === true;
-
-// Write
-await browser.storage.local.set({ isDebugMode: true });
+import { originFromUrl } from "../utils/storage";
+// Returns new URL(url).origin — port-preserving; matches resolvePagePolicy
+const origin = originFromUrl(tab.url);
 ```
 
 ---
 
-## Per-Site Override Priority
+## Per-Site Policy Priority
 
-Settings are resolved in this priority order (highest to lowest):
+Resolved in `src/content/page-policy.ts` (`resolvePagePolicy`):
 
-1. **Per-site override values** (`perSite[origin].override.*`)
-2. **Per-site enabled/exclude flags** (`perSite[origin].enabled/exclude`)
-3. **Global regex exclusions** (`excludeRegex`)
-4. **Dark site detection** (`skipDarkSites`, unless `forceDarkMode` is set)
-5. **Global settings** (top-level settings values)
+1. **Hard gate:** `base.enabled !== true` → never apply
+2. **Activation disabled** / legacy `exclude` / **excludeRegex** → never apply
+3. **Activation night** → apply only inside `withinWindow(schedule.start, schedule.end)` (ignores `schedule.enabled`)
+4. **Activation always** or inherit → apply when master on
+5. **override** shallow-merged into effective settings
+6. **Dark detection** (content): skip when `darkApply === "always-apply"` or legacy `forceDarkMode`
+
+Legacy migration on read (`normalizeSiteOverride`):
+
+| Legacy                          | New                         |
+| ------------------------------- | --------------------------- |
+| `exclude === true`              | `activation: "disabled"`    |
+| `enabled === true` && !exclude  | `activation: "always"`      |
+| `enabled === false` && !exclude | inherit (no activation)     |
+| `forceDarkMode === true`        | `darkApply: "always-apply"` |
 
 ---
 
 ## Migration Notes
 
-- Settings are merged with defaults on every read, so adding new fields doesn't break existing installations
-- The `perSite` object uses origin (protocol + hostname) as keys, not full URLs
-- Regex patterns in `excludeRegex` support both plain strings and `/regex/flags` format
-- Schedule uses 24-hour format strings ("HH:MM")
+- Settings are merged with defaults on every read; missing fields get DEFAULTS
+- Existing `schedule.start` / `schedule.end` values are **not** rewritten on load
+- New installs default schedule window is **23:00–07:00**
+- Per-site UI lives in `src/popup/sites.html` (options page no longer lists sites)
+- Regex patterns support plain strings and `/regex/flags` format
 
 ---
 

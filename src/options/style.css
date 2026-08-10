@@ -105,8 +105,24 @@ button:hover {
 }
 
 button:focus {
+  outline: none;
+}
+
+button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.secondary-action-btn {
+  background: rgba(34, 211, 238, 0.15);
+  color: var(--accent);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  margin-top: 8px;
+}
+
+.secondary-action-btn:hover {
+  background: rgba(34, 211, 238, 0.25);
+  opacity: 1;
 }
 
 .badge {

@@ -1,16 +1,35 @@
 // src/options/index.ts
-import type { Settings } from "../types/settings";
 import { getSettings, setSettings } from "../utils/storage";
 import { compileRegexList } from "../utils/regex";
-import { withinWindow } from "../background/scheduler";
+import { withinWindow } from "../utils/schedule-window";
 
-async function loadAndReflect() {
+async function applyBrowserActionPopup(openSites: boolean): Promise<void> {
+  try {
+    const popup = openSites ? "src/popup/sites.html" : "src/popup/index.html";
+    await browser.browserAction.setPopup({ popup });
+  } catch {
+    // browserAction may be unavailable in some contexts
+  }
+  // Also notify background so it stays in sync
+  try {
+    await browser.runtime.sendMessage({
+      type: "udr:refresh-popup-path",
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function loadAndReflect(): Promise<void> {
   const s = await getSettings();
 
   // Load debug mode setting from local storage
   const debugModeResult = await browser.storage.local.get("isDebugMode");
   (document.getElementById("debugMode") as HTMLInputElement).checked =
     debugModeResult.isDebugMode === true;
+
+  (document.getElementById("openSitesPopupByDefault") as HTMLInputElement).checked =
+    s.openSitesPopupByDefault === true;
 
   (document.getElementById("schedEnabled") as HTMLInputElement).checked = s.schedule.enabled;
   (document.getElementById("schedStart") as HTMLInputElement).value = s.schedule.start;
@@ -29,128 +48,9 @@ async function loadAndReflect() {
 
   const regexList = document.getElementById("regexList") as HTMLTextAreaElement;
   regexList.value = s.excludeRegex.join("\n");
-
-  renderSiteList(s);
 }
 
-function renderSiteList(s: Settings) {
-  const container = document.getElementById("sites")!;
-  container.innerHTML = "";
-  const entries = Object.entries(s.perSite);
-  if (!entries.length) {
-    container.innerHTML = `<p class="hint">No per-site overrides yet. Use the button below to add the current tab.</p>`;
-    return;
-  }
-  for (const [origin, conf] of entries) {
-    const row = document.createElement("div");
-    row.className = "site";
-
-    // Determine which radio should be selected
-    const alwaysOn = conf.enabled === true;
-    const disabled = conf.exclude === true;
-    const useDefault = !alwaysOn && !disabled;
-
-    row.innerHTML = `
-      <code class="site-origin">${origin}</code>
-      <div class="site-controls">
-        <label class="radio-label">
-          <input type="radio" name="mode-${origin}" value="default" ${useDefault ? "checked" : ""} />
-          <span>Use global setting</span>
-        </label>
-        <label class="radio-label">
-          <input type="radio" name="mode-${origin}" value="enabled" ${alwaysOn ? "checked" : ""} />
-          <span>Always on</span>
-        </label>
-        <label class="radio-label">
-          <input type="radio" name="mode-${origin}" value="disabled" ${disabled ? "checked" : ""} />
-          <span>Disabled</span>
-        </label>
-        <label class="checkbox-label">
-          <input type="checkbox" data-k="forceDarkMode" ${conf.forceDarkMode ? "checked" : ""} />
-          <span>Force on dark sites</span>
-        </label>
-        <button class="delete-btn" data-origin="${origin}" title="Remove this site override">🗑️</button>
-      </div>
-    `;
-    container.appendChild(row);
-
-    // Auto-save on any change
-    const radios = row.querySelectorAll('input[type="radio"]');
-    radios.forEach((radio) => {
-      radio.addEventListener("change", async () => {
-        const selected = (
-          row.querySelector(`input[name="mode-${origin}"]:checked`) as HTMLInputElement
-        )?.value;
-        const forceDarkMode = (
-          row.querySelector('input[data-k="forceDarkMode"]') as HTMLInputElement
-        ).checked;
-        const st = await getSettings();
-        st.perSite[origin] ||= {};
-
-        // Set mutually exclusive states
-        if (selected === "enabled") {
-          st.perSite[origin].enabled = true;
-          st.perSite[origin].exclude = false;
-        } else if (selected === "disabled") {
-          st.perSite[origin].enabled = false;
-          st.perSite[origin].exclude = true;
-        } else {
-          // Default: clear both
-          st.perSite[origin].enabled = false;
-          st.perSite[origin].exclude = false;
-        }
-
-        st.perSite[origin].forceDarkMode = forceDarkMode;
-        await setSettings(st);
-        showFeedback(row, "Saved");
-      });
-    });
-
-    // Auto-save force dark mode checkbox
-    const forceDarkCheckbox = row.querySelector('input[data-k="forceDarkMode"]');
-    forceDarkCheckbox?.addEventListener("change", async () => {
-      const forceDarkMode = (forceDarkCheckbox as HTMLInputElement).checked;
-      const st = await getSettings();
-      st.perSite[origin] ||= {};
-      st.perSite[origin].forceDarkMode = forceDarkMode;
-      await setSettings(st);
-      showFeedback(row, "Saved");
-    });
-
-    // Delete button
-    row.querySelector(".delete-btn")!.addEventListener("click", async () => {
-      const st = await getSettings();
-      delete st.perSite[origin];
-      await setSettings(st);
-      row.style.opacity = "0";
-      row.style.transform = "translateX(-10px)";
-      setTimeout(() => {
-        row.remove();
-        // If no more sites, show hint
-        if (Object.keys(st.perSite).length === 0) {
-          renderSiteList(st);
-        }
-      }, 200);
-    });
-  }
-}
-
-function showFeedback(element: HTMLElement, message: string) {
-  const existing = element.querySelector(".save-feedback");
-  if (existing) existing.remove();
-
-  const feedback = document.createElement("span");
-  feedback.className = "save-feedback";
-  feedback.textContent = message;
-  element.appendChild(feedback);
-
-  setTimeout(() => {
-    feedback.style.opacity = "0";
-    setTimeout(() => feedback.remove(), 200);
-  }, 1500);
-}
-
-function bind() {
+function bind(): void {
   // Debug mode toggle
   const debugMode = document.getElementById("debugMode") as HTMLInputElement;
   debugMode.onchange = async () => {
@@ -178,6 +78,33 @@ function bind() {
     }
   };
 
+  const openSitesPopup = document.getElementById("openSitesPopupByDefault") as HTMLInputElement;
+  openSitesPopup.onchange = async () => {
+    const s = await getSettings();
+    s.openSitesPopupByDefault = openSitesPopup.checked;
+    await setSettings(s);
+    await applyBrowserActionPopup(s.openSitesPopupByDefault);
+  };
+
+  const openSitesPage = document.getElementById("openSitesPage") as HTMLButtonElement;
+  openSitesPage.onclick = async () => {
+    const url = browser.runtime.getURL("src/popup/sites.html");
+    try {
+      await browser.windows.create({
+        url,
+        type: "popup",
+        width: 400,
+        height: 600,
+      });
+    } catch {
+      try {
+        await browser.tabs.create({ url });
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const schedEnabled = document.getElementById("schedEnabled") as HTMLInputElement;
   const schedStart = document.getElementById("schedStart") as HTMLInputElement;
   const schedEnd = document.getElementById("schedEnd") as HTMLInputElement;
@@ -187,7 +114,7 @@ function bind() {
     s.schedule.enabled = schedEnabled.checked;
     await setSettings(s);
     // Reload to update status and global toggle state
-    loadAndReflect();
+    void loadAndReflect();
   };
   schedStart.onchange = schedEnd.onchange = async () => {
     const s = await getSettings();
@@ -195,7 +122,7 @@ function bind() {
     s.schedule.end = schedEnd.value;
     await setSettings(s);
     // Reload to update status
-    loadAndReflect();
+    void loadAndReflect();
   };
 
   // Auto-save regex on blur or when test is clicked
@@ -263,7 +190,9 @@ function bind() {
     const { DEFAULTS } = await import("../utils/defaults");
 
     // Reset sync storage to defaults
-    await setSettings(DEFAULTS);
+    await setSettings({ ...DEFAULTS, perSite: {} });
+
+    await applyBrowserActionPopup(DEFAULTS.openSitesPopupByDefault);
 
     // Reload the UI to reflect changes
     await loadAndReflect();
@@ -286,5 +215,5 @@ function bind() {
   };
 }
 
-loadAndReflect();
+void loadAndReflect();
 bind();

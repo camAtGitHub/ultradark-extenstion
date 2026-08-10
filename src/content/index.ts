@@ -30,12 +30,16 @@ import {
   removePreInjectCss,
 } from "./instant-shield";
 import { isThemeableDocument, onSettingsLoadFailure, resolvePagePolicy } from "./page-policy";
+import { isAlwaysApplyDark, lookupSiteOverride, writeSiteOverride } from "../utils/site-override";
 
 let worker: Worker | null = null;
 let applied = false;
 let currentMode: Settings["mode"] | null = null;
 let darkRecheckScheduled = false;
 let spaObserver: MutationObserver | null = null;
+/** Last applied dark-detection policy so live darkApply changes force full tick. */
+let lastAlwaysApply: boolean | null = null;
+let lastSkipDarkSites: boolean | null = null;
 
 /**
  * OPTIMIZATION 10: Eliminate Double Settings Fetch
@@ -161,6 +165,8 @@ function reapplySliderSettings(settings: Settings): void {
  */
 function abortThemeArtifacts(): void {
   cleanupIfNeeded();
+  lastAlwaysApply = null;
+  lastSkipDarkSites = null;
 }
 
 /**
@@ -189,7 +195,7 @@ async function handleSettingsUpdated(): Promise<void> {
     return;
   }
 
-  const { effective, shouldApply } = resolvePagePolicy(s, location.href);
+  const { effective, per, shouldApply } = resolvePagePolicy(s, location.href);
 
   if (!shouldApply) {
     debugSync("[UltraDark] Settings update: disabled or excluded — cleaning up");
@@ -197,15 +203,21 @@ async function handleSettingsUpdated(): Promise<void> {
     return;
   }
 
+  const alwaysApply = isAlwaysApplyDark(per);
+  const darkPolicyChanged =
+    lastAlwaysApply !== null &&
+    (lastAlwaysApply !== alwaysApply || lastSkipDarkSites !== effective.skipDarkSites);
+
   // Fast path: theme already live on this mode — only refresh slider CSS.
+  // Skip fast path when darkApply / skipDarkSites changed so dark detection re-runs.
   // Avoids detectFramework()/passive early-return that false-positives after
   // our own color-scheme: dark injections (oklch/perceptual/chroma).
-  if (applied && currentMode === effective.mode) {
+  if (applied && currentMode === effective.mode && !darkPolicyChanged) {
     reapplySliderSettings(effective);
     return;
   }
 
-  // Mode change, first apply after enable, or not yet applied → full tick
+  // Mode change, darkApply change, first apply after enable, or not yet applied → full tick
   await tick();
 }
 
@@ -418,14 +430,21 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
             (async () => {
               try {
                 const currentSettings = await getSettings();
-                const origin = new URL(location.href).origin;
-                const perSiteSettings = currentSettings.perSite[origin];
-
-                if (perSiteSettings?.override?.contrast !== undefined) {
-                  currentSettings.perSite[origin].override = {
-                    ...perSiteSettings.override,
-                    contrast: bounded,
-                  };
+                // Dual-read legacy+canonical; migrate contrast write to canonical key
+                const looked = lookupSiteOverride(currentSettings.perSite, location.href);
+                if (looked.per?.override?.contrast !== undefined) {
+                  writeSiteOverride(
+                    currentSettings.perSite,
+                    location.href,
+                    {
+                      ...looked.per,
+                      override: {
+                        ...(looked.per.override || {}),
+                        contrast: bounded,
+                      },
+                    },
+                    false
+                  );
                 } else {
                   currentSettings.contrast = bounded;
                 }
@@ -583,8 +602,8 @@ async function tick(): Promise<void> {
   const url = location.href;
   const { effective, per, shouldApply } = resolvePagePolicy(s, url);
 
-  // Early exit if effectively disabled or excluded — tear down optimistic early shield.
-  // shouldApply is effective.enabled && !excluded (per-site override included).
+  // Early exit when policy says not to theme (master off, disabled, night out of window, regex).
+  // shouldApply is computed by resolvePagePolicy (hard gate + activation + exclude).
   if (!shouldApply) {
     debugSync("[UltraDark] Skipping: Disabled or Excluded");
     abortThemeArtifacts();
@@ -599,7 +618,11 @@ async function tick(): Promise<void> {
     debugCacheInitialized = true;
   }
 
-  const shouldDetectDark = effective.skipDarkSites && !per.forceDarkMode;
+  // Explicit darkApply wins over legacy forceDarkMode (see isAlwaysApplyDark).
+  const alwaysApply = isAlwaysApplyDark(per);
+  lastAlwaysApply = alwaysApply;
+  lastSkipDarkSites = effective.skipDarkSites === true;
+  const shouldDetectDark = effective.skipDarkSites && !alwaysApply;
 
   if (shouldDetectDark && isDocumentBodyReady()) {
     debugSync("[UltraDark] Running Early Detection (Body Ready)...");
@@ -617,6 +640,11 @@ async function tick(): Promise<void> {
     }
     if (earlyDark) {
       debugSync("[UltraDark] Early Detection: Dark Theme Found. Applying Passive Mode.");
+      // Tear down live theme first (e.g. always-apply → skip-dark re-tick)
+      // so invert/filters do not remain under passive chrome.
+      if (applied) {
+        removeCss();
+      }
       // applyPassiveMode removes shield + preinject
       applyPassiveMode();
       return;
@@ -668,6 +696,9 @@ async function tick(): Promise<void> {
 
     if (detectedDark) {
       debugSync("[UltraDark] Post-Detection: Dark Theme Found. Switching to Passive Mode.");
+      if (applied) {
+        removeCss();
+      }
       // applyPassiveMode removes shield + preinject
       applyPassiveMode();
       return;

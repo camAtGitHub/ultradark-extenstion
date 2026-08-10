@@ -24,6 +24,19 @@
       </section>
 
       <section class="card">
+        <h2>Popup</h2>
+        <label class="toggle-label">
+          <input id="openSitesPopupByDefault" type="checkbox" />
+          <span>Open Saved Sites from toolbar</span>
+        </label>
+        <p class="hint">
+          When enabled, clicking the toolbar icon opens the Saved Sites page
+          instead of the main controls. You can still reach the main popup via
+          the back arrow on Saved Sites.
+        </p>
+      </section>
+
+      <section class="card">
         <h2>Scheduling</h2>
         <label class="toggle-label">
           <input id="schedEnabled" type="checkbox" />
@@ -36,12 +49,14 @@
         </label>
         <div class="row">
           <label
-            >Start <input id="schedStart" type="time" value="21:00"
+            >Start <input id="schedStart" type="time" value="23:00"
           /></label>
           <label>End <input id="schedEnd" type="time" value="07:00" /></label>
         </div>
         <p class="hint">
-          During the window, UltraDark toggles on automatically.
+          During the window, UltraDark toggles on automatically. Per-site
+          &quot;Night time only&quot; uses these start/end times even when this
+          schedule toggle is off.
         </p>
       </section>
 
@@ -68,12 +83,15 @@
       </section>
 
       <section class="card">
-        <h2>Per-Site Overrides</h2>
+        <h2>Per-site settings</h2>
         <p class="hint">
-          Configure UltraDark behavior for specific sites. Changes are saved
-          automatically.
+          Algorithms, brightness, disable, and night mode for each domain are
+          managed on the <strong>Saved Sites</strong> page (toolbar popup, or
+          <em>Site settings</em> from the main popup).
         </p>
-        <div id="sites"></div>
+        <button type="button" id="openSitesPage" class="secondary-action-btn">
+          Open Saved Sites
+        </button>
       </section>
 
       <section class="card">

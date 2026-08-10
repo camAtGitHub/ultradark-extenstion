@@ -4,26 +4,36 @@
     <meta charset="utf-8" />
     <title>UltraDark - Saved Sites</title>
     <meta name="viewport" content="width=device,initial-scale=1" />
-    <link href="./prototype.css" rel="stylesheet" />
+    <link href="./sites.css" rel="stylesheet" />
   </head>
   <body>
-    <main class="prototype-container">
-      <div class="prototype-header">
+    <main class="sites-container">
+      <div class="sites-header">
         <div class="header-left">
           <a href="#" id="backLink" class="back-link" title="Back to main">←</a>
           <div>
-            <h1 class="prototype-title">Saved Sites</h1>
-            <p class="prototype-subtitle">Manage per-site settings</p>
+            <h1 class="sites-title">Saved Sites</h1>
+            <p class="sites-subtitle">Manage per-site settings</p>
           </div>
         </div>
-        <button
-          type="button"
-          id="addCurrentSite"
-          class="action-btn primary-btn"
-          title="Add current site"
-        >
-          + Add Current
-        </button>
+        <div class="header-actions">
+          <button
+            type="button"
+            id="disableSite"
+            class="action-btn danger-btn"
+            title="Disable UltraDark on the current site"
+          >
+            Disable Site
+          </button>
+          <button
+            type="button"
+            id="saveSiteSettings"
+            class="action-btn primary-btn"
+            title="Save current site settings"
+          >
+            Save site settings
+          </button>
+        </div>
       </div>
 
       <div class="search-filter">
@@ -34,6 +44,13 @@
           autocomplete="off"
         />
       </div>
+
+      <div
+        class="list-feedback"
+        id="listFeedback"
+        role="status"
+        aria-live="polite"
+      ></div>
 
       <div class="site-list-container" id="siteListContainer">
         <div class="site-list" id="siteList">
@@ -100,7 +117,7 @@
               type="button"
               class="mode-btn"
               data-mode="oklch-cascade"
-              title="New Era JS-free CSS dark mode transformer"
+              title="OKLCH cascade"
             >
               OK Cascade
             </button>
@@ -108,32 +125,45 @@
               type="button"
               class="mode-btn"
               data-mode="perceptual-remap"
-              title="New Era precision dark mode engine"
+              title="Perceptual remap"
             >
               Perp Remap
             </button>
           </div>
         </div>
 
-        <div class="toggles-row">
-          <div class="toggle">
-            <div class="toggle-text">
-              <span class="toggle-label">Always enabled</span>
-              <span class="toggle-caption">Force dark mode on this site</span>
-            </div>
-            <label class="switch small">
-              <input type="checkbox" id="alwaysEnabled" />
-              <span class="track"></span>
+        <div class="activation-row">
+          <span class="mode-label">Activation</span>
+          <div class="radio-group" role="radiogroup" aria-label="Site activation">
+            <label class="radio-option">
+              <input type="radio" name="siteActivation" value="always" />
+              <span>Always on</span>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="siteActivation" value="night" />
+              <span>Night time only</span>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="siteActivation" value="disabled" />
+              <span>Disabled</span>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="siteActivation" value="inherit" />
+              <span>Use global</span>
             </label>
           </div>
-          <div class="toggle">
-            <div class="toggle-text">
-              <span class="toggle-label">Always disabled</span>
-              <span class="toggle-caption">Never apply dark mode</span>
-            </div>
-            <label class="switch small">
-              <input type="checkbox" id="alwaysDisabled" />
-              <span class="track"></span>
+        </div>
+
+        <div class="activation-row">
+          <span class="mode-label">Dark sites</span>
+          <div class="radio-group" role="radiogroup" aria-label="Dark site handling">
+            <label class="radio-option">
+              <input type="radio" name="siteDarkApply" value="skip-dark" />
+              <span>Skip on dark sites</span>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="siteDarkApply" value="always-apply" />
+              <span>Always apply</span>
             </label>
           </div>
         </div>
@@ -142,14 +172,14 @@
           <div class="slider-row">
             <div class="slider-label">
               <span>Brightness</span>
-              <span class="slider-value" id="briV">90%</span>
+              <span class="slider-value" id="briV">100%</span>
             </div>
             <input type="range" id="brightness" min="50" max="120" />
           </div>
           <div class="slider-row">
             <div class="slider-label">
               <span>Contrast</span>
-              <span class="slider-value" id="conV">110%</span>
+              <span class="slider-value" id="conV">105%</span>
             </div>
             <input type="range" id="contrast" min="50" max="200" />
           </div>
@@ -203,9 +233,9 @@
           <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
         </svg>
         <p>No saved sites yet</p>
-        <span>Add sites to customize settings per domain</span>
+        <span>Use Save site settings on a page to customize per domain</span>
       </div>
     </main>
-    <script type="module" src="./prototype.ts"></script>
+    <script type="module" src="./sites.ts"></script>
   </body>
 </html>
