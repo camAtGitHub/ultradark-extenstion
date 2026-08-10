@@ -110,7 +110,10 @@ function contrastRatio(fg: [number, number, number], bg: [number, number, number
   return ratio;
 }
 
-onmessage = (ev: MessageEvent) => {
+// Must use self.onmessage: esbuild wraps this file in a strict-mode IIFE, so a bare
+// `onmessage = ...` throws ReferenceError (assignment to undeclared variable) and the
+// Worker fires a generic error event with no useful message.
+self.onmessage = (ev: MessageEvent) => {
   const { type, samples, debug, brightness, contrast } = ev.data as {
     type: string;
     samples?: OptimizerSample[];

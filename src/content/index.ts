@@ -681,7 +681,15 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
       scheduleOptimizerPersist(nextBrightness, nextContrast);
     };
 
-    worker.onerror = (err) => console.error("[UltraDark] Worker error:", err);
+    worker.onerror = (err: ErrorEvent) => {
+      console.error(
+        "[UltraDark] Worker error:",
+        err.message || "(no message)",
+        err.filename || WorkerUrl,
+        err.lineno || 0,
+        err.error || err
+      );
+    };
 
     const result = await browser.storage.local.get("isDebugMode");
     const isDebug = result.isDebugMode === true;
