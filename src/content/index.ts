@@ -6,6 +6,7 @@ import { DATA_ATTR_APPLIED } from "../utils/defaults";
 import { getSettings, setSettings } from "../utils/storage";
 import { isAlreadyDarkTheme } from "../utils/dark-detection";
 import { debugSync, initDebugCache, updateDebugCache } from "../utils/logger";
+import { createBlobWorkerFromUrl } from "../utils/extension-worker";
 import {
   applyPhotonInverter,
   removePhotonInverter,
@@ -44,6 +45,8 @@ import {
 } from "../utils/theme-score";
 
 let worker: Worker | null = null;
+/** Revoke blob: URL created for the optimizer worker (Firefox content-script path). */
+let workerRevoke: (() => void) | null = null;
 let applied = false;
 /** User-facing mode from settings (may be "auto"). */
 let currentMode: Settings["mode"] | null = null;
@@ -621,11 +624,77 @@ async function startOptimizerIfEnabled(s: Settings): Promise<void> {
   return workerInitPromise;
 }
 
+/**
+ * Spawn the optimizer Worker.
+ *
+ * Prefer blob: URL workers. Direct `new Worker(moz-extension://…)` from a
+ * content script frequently fails in Firefox with an empty ErrorEvent
+ * (no message, lineno 0) even when the file is web_accessible.
+ */
+async function spawnOptimizerWorker(): Promise<Worker | null> {
+  const handle = await createBlobWorkerFromUrl(WorkerUrl);
+  if (handle) {
+    workerRevoke = handle.revoke;
+    debugSync("[UltraDark][Optimizer] Started blob worker from", WorkerUrl);
+    return handle.worker;
+  }
+
+  // Last resort: direct extension URL (works in some Chromium builds).
+  try {
+    debugSync("[UltraDark][Optimizer] Blob worker unavailable; trying direct URL");
+    return new Worker(WorkerUrl);
+  } catch (err) {
+    debugSync("[UltraDark][Optimizer] Direct Worker URL failed:", err);
+    return null;
+  }
+}
+
+function handleOptimizerResult(
+  s: Settings,
+  suggestedBrightness: number,
+  suggestedContrast: number
+): void {
+  const nextBrightness = Math.min(120, Math.max(50, Math.round(suggestedBrightness)));
+  const nextContrast = Math.min(200, Math.max(50, Math.round(suggestedContrast)));
+
+  debugSync(
+    "[UltraDark][Optimizer] Picture balance:",
+    nextBrightness + "% brightness,",
+    nextContrast + "% contrast"
+  );
+
+  const briChanged = nextBrightness !== s.brightness;
+  const conChanged = nextContrast !== s.contrast;
+  if (!briChanged && !conChanged) {
+    return;
+  }
+
+  if (!applied) {
+    return;
+  }
+
+  const next: Settings = {
+    ...s,
+    brightness: nextBrightness,
+    contrast: nextContrast,
+  };
+  reapplySliderSettings(next);
+  s.brightness = nextBrightness;
+  s.contrast = nextContrast;
+  scheduleOptimizerPersist(nextBrightness, nextContrast);
+}
+
 async function initializeOptimizerWorker(s: Settings): Promise<void> {
   if (worker) return;
 
   try {
-    worker = new Worker(WorkerUrl);
+    const spawned = await spawnOptimizerWorker();
+    if (!spawned) {
+      console.warn("[UltraDark][Optimizer] Could not start worker — picture balance skipped");
+      workerInitPromise = null;
+      return;
+    }
+    worker = spawned;
 
     worker.onmessage = (ev) => {
       const data = ev.data as {
@@ -645,40 +714,7 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
         return;
       }
 
-      // Clamp to slider ranges (defense in depth; pure util already clamps).
-      const nextBrightness = Math.min(120, Math.max(50, Math.round(suggestedBrightness)));
-      const nextContrast = Math.min(200, Math.max(50, Math.round(suggestedContrast)));
-
-      debugSync(
-        "[UltraDark][Optimizer] Picture balance:",
-        nextBrightness + "% brightness,",
-        nextContrast + "% contrast"
-      );
-
-      // Ignore no-op / sub-threshold nudges so we do not thrash storage.
-      const briChanged = nextBrightness !== s.brightness;
-      const conChanged = nextContrast !== s.contrast;
-      if (!briChanged && !conChanged) {
-        return;
-      }
-
-      if (!applied) {
-        return;
-      }
-
-      const next: Settings = {
-        ...s,
-        brightness: nextBrightness,
-        contrast: nextContrast,
-      };
-      // Keep filter CSS live without cold tick / mode teardown.
-      reapplySliderSettings(next);
-      s.brightness = nextBrightness;
-      s.contrast = nextContrast;
-
-      // Debounced persist: one write after a short settle (single-run analyze
-      // still benefits if message storms; avoids every tiny intermediate nudge).
-      scheduleOptimizerPersist(nextBrightness, nextContrast);
+      handleOptimizerResult(s, suggestedBrightness, suggestedContrast);
     };
 
     worker.onerror = (err: ErrorEvent) => {
@@ -686,9 +722,22 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
         "[UltraDark] Worker error:",
         err.message || "(no message)",
         err.filename || WorkerUrl,
+        "line",
         err.lineno || 0,
-        err.error || err
+        err.error || ""
       );
+      // Tear down so a later settings update can retry.
+      try {
+        worker?.terminate();
+      } catch {
+        // ignore
+      }
+      worker = null;
+      if (workerRevoke) {
+        workerRevoke();
+        workerRevoke = null;
+      }
+      workerInitPromise = null;
     };
 
     const result = await browser.storage.local.get("isDebugMode");
@@ -708,6 +757,11 @@ async function initializeOptimizerWorker(s: Settings): Promise<void> {
   } catch (e) {
     console.warn("[Optimizer] Worker failed", e);
     workerInitPromise = null;
+    if (workerRevoke) {
+      workerRevoke();
+      workerRevoke = null;
+    }
+    worker = null;
   }
 }
 
@@ -1051,8 +1105,16 @@ function cleanupIfNeeded(): void {
   }
   document.documentElement.removeAttribute("data-udr-state");
   stopObserverForSpa();
-  worker?.terminate();
+  try {
+    worker?.terminate();
+  } catch {
+    // ignore
+  }
   worker = null;
+  if (workerRevoke) {
+    workerRevoke();
+    workerRevoke = null;
+  }
   workerInitPromise = null;
 }
 
