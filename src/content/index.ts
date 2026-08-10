@@ -29,6 +29,11 @@ import {
 } from "./instant-shield";
 import { isThemeableDocument, onSettingsLoadFailure, resolvePagePolicy } from "./page-policy";
 import { isAlwaysApplyDark, lookupSiteOverride, writeSiteOverride } from "../utils/site-override";
+import {
+  resolveConcreteMode,
+  shouldFastReapplySliders,
+  shouldSwitchModeOnly,
+} from "./theme-lifecycle";
 
 let worker: Worker | null = null;
 let applied = false;
@@ -143,16 +148,41 @@ function applyFilterCss(settings: Settings): void {
 function reapplySliderSettings(settings: Settings): void {
   debugSync("[UltraDark] Fast reapply of slider settings. Mode:", settings.mode);
 
-  if (settings.mode === "photon-inverter") {
+  // Photon owns the full filter chain (including invert). Compare concrete so
+  // auto (→ walker) never hits the photon path.
+  if (resolveConcreteMode(settings.mode) === "photon-inverter") {
     // CSS-only: skip fixTransparentBackgrounds (already done on first apply)
     const tag = ensureStyleTag();
     tag.textContent = generatePhotonInverterCSS(settings);
-    return;
+  } else {
+    // All non-photon modes use applyFilterCss as the single source of truth
+    // for brightness/contrast/sepia/grayscale/blueShift.
+    applyFilterCss(settings);
   }
 
-  // All non-photon modes use applyFilterCss as the single source of truth
-  // for brightness/contrast/sepia/grayscale/blueShift.
-  applyFilterCss(settings);
+  // Keep user-facing mode marker in sync (e.g. auto ↔ dom-walker same engine).
+  document.documentElement.setAttribute("data-udr-mode", settings.mode);
+  currentMode = settings.mode;
+}
+
+/**
+ * Switch engine while theme is already live: reset previous algo + apply new
+ * mode CSS without cold-path dark detection, framework passive, or
+ * scheduleDarkRecheck (those remain on full tick / first paint only).
+ *
+ * applyCss already calls resetModeArtifacts then routes the concrete engine.
+ * Photon removes pre-inject; we do not re-ensure pre-inject on a live switch.
+ */
+function switchMode(settings: Settings): void {
+  debugSync(
+    "[UltraDark] Mode switch without full tick:",
+    currentMode,
+    "→",
+    settings.mode,
+    "(concrete:",
+    resolveConcreteMode(settings.mode) + ")"
+  );
+  applyCss(settings);
 }
 
 /**
@@ -169,6 +199,8 @@ function abortThemeArtifacts(): void {
 /**
  * Handle popup/options settings changes with a fast path when the theme is
  * already applied and only filter prefs (or same-mode tweaks) need refreshing.
+ * Mode changes use switchMode (reset+apply) instead of full tick when dark
+ * policy is unchanged and theme is already applied.
  */
 async function handleSettingsUpdated(): Promise<void> {
   debugSync("[UltraDark] Handling settings-updated message");
@@ -205,31 +237,54 @@ async function handleSettingsUpdated(): Promise<void> {
     lastAlwaysApply !== null &&
     (lastAlwaysApply !== alwaysApply || lastSkipDarkSites !== effective.skipDarkSites);
 
-  // Fast path: theme already live on this mode — only refresh slider CSS.
-  // Skip fast path when darkApply / skipDarkSites changed so dark detection re-runs.
+  const lifecycleArgs = {
+    applied,
+    currentMode,
+    nextMode: effective.mode,
+    darkPolicyChanged,
+  };
+
+  // Fast path: same concrete engine already live — only refresh slider CSS.
+  // Skip when darkApply / skipDarkSites changed so dark detection re-runs.
   // Avoids detectFramework()/passive early-return that false-positives after
   // our own color-scheme: dark injections (chroma-semantic).
-  if (applied && currentMode === effective.mode && !darkPolicyChanged) {
+  if (shouldFastReapplySliders(lifecycleArgs)) {
     reapplySliderSettings(effective);
     return;
   }
 
-  // Mode change, darkApply change, first apply after enable, or not yet applied → full tick
+  // Mode switch: applied + policy wants theming + engine differs — no full tick.
+  if (
+    shouldSwitchModeOnly({
+      ...lifecycleArgs,
+      shouldApply,
+    })
+  ) {
+    switchMode(effective);
+    return;
+  }
+
+  // darkPolicyChanged, first apply after enable, or not yet applied → full tick
   await tick();
 }
 
 /**
  * Reset whichever algorithm is currently active.
  * Each algorithm has its own unique reset function.
+ * Checklist: every style id / observer / inline each algo wrote must be cleared
+ * by its reset (prep for Phase 3–5 engine rewrites).
  */
 function resetModeArtifacts(): void {
-  if (currentMode === "photon-inverter") {
-    removePhotonInverter();
-  } else if (currentMode === "dom-walker" || currentMode === "auto") {
-    // Phase 1: auto is an alias of dom-walker (Phase 7 replaces with scoring).
-    resetDomWalker();
-  } else if (currentMode === "chroma-semantic") {
-    resetChromaSemantic();
+  if (currentMode !== null) {
+    const concrete = resolveConcreteMode(currentMode);
+    if (concrete === "photon-inverter") {
+      removePhotonInverter();
+    } else if (concrete === "dom-walker") {
+      // Phase 1–6: auto aliases dom-walker (Phase 7 replaces with scoring).
+      resetDomWalker();
+    } else if (concrete === "chroma-semantic") {
+      resetChromaSemantic();
+    }
   }
   currentMode = null;
 }

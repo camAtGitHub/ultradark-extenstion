@@ -10,18 +10,10 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { JSDOM } from "jsdom";
 import { buildCss } from "../../src/content/style-template";
 import { generatePhotonInverterCSS } from "../../src/content/algorithms/photon-inverter";
+import { shouldFastReapplySliders } from "../../src/content/theme-lifecycle";
 import { detectFramework } from "../../src/utils/native-dark";
 import type { Settings } from "../../src/types/settings";
 import { DEFAULTS } from "../../src/utils/defaults";
-
-/** Mirrors the content-script fast-path condition in handleSettingsUpdated */
-function shouldFastReapplySliders(
-  applied: boolean,
-  currentMode: Settings["mode"] | null,
-  nextMode: Settings["mode"]
-): boolean {
-  return applied && currentMode === nextMode;
-}
 
 function baseSettings(overrides: Partial<Settings> = {}): Settings {
   return { ...DEFAULTS, ...overrides };
@@ -30,18 +22,60 @@ function baseSettings(overrides: Partial<Settings> = {}): Settings {
 describe("Live slider reapply (reconnect)", () => {
   describe("shouldFastReapplySliders decision", () => {
     it("uses fast path when theme is applied and mode is unchanged", () => {
-      expect(shouldFastReapplySliders(true, "chroma-semantic", "chroma-semantic")).toBe(true);
-      expect(shouldFastReapplySliders(true, "photon-inverter", "photon-inverter")).toBe(true);
+      expect(
+        shouldFastReapplySliders({
+          applied: true,
+          currentMode: "chroma-semantic",
+          nextMode: "chroma-semantic",
+          darkPolicyChanged: false,
+        })
+      ).toBe(true);
+      expect(
+        shouldFastReapplySliders({
+          applied: true,
+          currentMode: "photon-inverter",
+          nextMode: "photon-inverter",
+          darkPolicyChanged: false,
+        })
+      ).toBe(true);
     });
 
     it("requires full tick when not yet applied", () => {
-      expect(shouldFastReapplySliders(false, null, "photon-inverter")).toBe(false);
-      expect(shouldFastReapplySliders(false, "photon-inverter", "photon-inverter")).toBe(false);
+      expect(
+        shouldFastReapplySliders({
+          applied: false,
+          currentMode: null,
+          nextMode: "photon-inverter",
+          darkPolicyChanged: false,
+        })
+      ).toBe(false);
+      expect(
+        shouldFastReapplySliders({
+          applied: false,
+          currentMode: "photon-inverter",
+          nextMode: "photon-inverter",
+          darkPolicyChanged: false,
+        })
+      ).toBe(false);
     });
 
     it("requires full tick when mode changes", () => {
-      expect(shouldFastReapplySliders(true, "photon-inverter", "chroma-semantic")).toBe(false);
-      expect(shouldFastReapplySliders(true, "chroma-semantic", "dom-walker")).toBe(false);
+      expect(
+        shouldFastReapplySliders({
+          applied: true,
+          currentMode: "photon-inverter",
+          nextMode: "chroma-semantic",
+          darkPolicyChanged: false,
+        })
+      ).toBe(false);
+      expect(
+        shouldFastReapplySliders({
+          applied: true,
+          currentMode: "chroma-semantic",
+          nextMode: "dom-walker",
+          darkPolicyChanged: false,
+        })
+      ).toBe(false);
     });
   });
 
