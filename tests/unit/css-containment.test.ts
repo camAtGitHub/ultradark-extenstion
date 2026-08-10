@@ -147,9 +147,11 @@ describe("CSS Containment (Opt-11)", () => {
       invert: true,
     });
 
-    // Invert mode sets white backgrounds (become dark after filter)
+    // Invert mode: surgical html/body white canvas only (no universal *)
     expect(css).toContain("background-color: #fff");
     expect(css).toContain("contain: style");
+    expect(css).not.toMatch(/\*:\s*not\s*\(\s*img\s*\)/);
+    expect(css).not.toMatch(/html\[udr-applied="true"\]\s*\*:\s*not/);
   });
 
   it("should prevent double-inverting iframes with containment", () => {

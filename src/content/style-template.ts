@@ -78,18 +78,16 @@ html[udr-applied="true"] [role="img"] {
 }`
     : "";
 
-  // For inversion mode: set white backgrounds (which become black when inverted)
-  // This fixes the "white columns" issue on pages with explicit white backgrounds
+  // Invert canvas only: white html/body becomes black after filter.
+  // Do NOT paint universal `*` white (nuclear strategy removed in v3 Photon spirit).
   const backgroundFix = invert
     ? `
-/* Set base to white (becomes black when inverted) */
+/* Surgical canvas: white base (becomes black when inverted) — not body * */
 html[udr-applied="true"] {
-  background: #fff !important;
+  background-color: #fff !important;
 }
 
-/* Fix transparent/unset backgrounds - make them white so they become dark when inverted */
-html[udr-applied="true"] body,
-html[udr-applied="true"] *:not(img):not(video):not(canvas):not(svg):not(picture):not(iframe):not([style*="background-image"]) {
+html[udr-applied="true"] body {
   background-color: #fff !important;
 }
 `

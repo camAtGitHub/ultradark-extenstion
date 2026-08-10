@@ -166,6 +166,21 @@ describe("Live slider reapply (reconnect)", () => {
       expect(high).toContain("brightness(110%)");
       expect(low).not.toEqual(high);
     });
+
+    it("uses clean double-flip canvas without nuclear body * white paint", () => {
+      const css = generatePhotonInverterCSS(baseSettings({ mode: "photon-inverter" }));
+
+      expect(css).toContain("invert(100%)");
+      // Media re-invert present
+      expect(css).toMatch(/img,\s*video,\s*picture,\s*canvas,\s*iframe,\s*svg/);
+      expect(css).toContain("filter: invert(100%) hue-rotate(180deg)");
+      // Nested-media cancel kept
+      expect(css).toContain("filter: none");
+      // Surgical canvas only — not universal descendant white-force
+      expect(css).not.toMatch(/body\s*\*:not/);
+      expect(css).not.toContain("Brute Force");
+      expect(css).not.toMatch(/\*\s*:\s*not\s*\(/);
+    });
   });
 
   describe("detectFramework ignores UltraDark self-markers", () => {

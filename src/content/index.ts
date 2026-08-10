@@ -151,7 +151,7 @@ function reapplySliderSettings(settings: Settings): void {
   // Photon owns the full filter chain (including invert). Compare concrete so
   // auto (→ walker) never hits the photon path.
   if (resolveConcreteMode(settings.mode) === "photon-inverter") {
-    // CSS-only: skip fixTransparentBackgrounds (already done on first apply)
+    // Photon owns full filter chain; regenerate clean double-flip CSS only.
     const tag = ensureStyleTag();
     tag.textContent = generatePhotonInverterCSS(settings);
   } else {
