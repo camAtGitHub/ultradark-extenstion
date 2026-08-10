@@ -1,6 +1,6 @@
 # UltraDark Regression Testing Framework
 
-Catches performance regressions and visual breakage across all five algorithms before they reach users.
+Catches performance regressions and visual breakage across the three concrete engines before they reach users.
 
 ## Quick Start
 
@@ -19,12 +19,24 @@ npx tsx tests/regression/run.ts report
 
 The existing unit tests validate correctness (constants, contracts, feature flags) but don't catch:
 
-- **Performance regressions** — a bug fix that accidentally makes `oklch-cascade` 3× slower on large DOMs
+- **Performance regressions** — a bug fix that accidentally makes `dom-walker` 3× slower on large DOMs
 - **CSS bloat** — a new rule that doubles the injected stylesheet size
 - **Cross-algorithm comparison drift** — one algorithm falling behind the others over time
 - **Visual breakage** — a selector change that hides all buttons on a page
 
 This framework fills those gaps with two tiers of testing.
+
+## Algorithms under test
+
+`ALL_ALGORITHMS` in `config.ts` lists **concrete engines only** (not `auto`):
+
+| Mode               | Role                                      |
+| ------------------ | ----------------------------------------- |
+| `photon-inverter`  | Fast CSS double-flip failsafe             |
+| `dom-walker`       | Quality HSL lightness transform           |
+| `chroma-semantic`  | Smart semantic / CSS-variable remap       |
+
+`auto` is a product alias that selects among these; it is not a separate benchmark target.
 
 ## Architecture
 
@@ -53,7 +65,7 @@ tests/regression/
 
 ### Tier 1: CSS Generation
 
-Always reliable, no real browser needed. Benchmarks `buildCss()` (shared by 4 algorithms) and `generatePhotonInverterCSS()` against multiple settings presets.
+Always reliable, no real browser needed. Benchmarks `buildCss()` (shared by non-photon paths) and `generatePhotonInverterCSS()` against multiple settings presets.
 
 **What it catches:**
 
@@ -65,14 +77,15 @@ Always reliable, no real browser needed. Benchmarks `buildCss()` (shared by 4 al
 
 Runs full `apply → reset` cycles against synthetic DOM fixtures of increasing complexity:
 
-| Tier   | Nodes | Depth | Simulates                  |
-| ------ | ----- | ----- | -------------------------- |
-| small  | 50    | 3     | Blog post                  |
-| medium | 500   | 6     | News site                  |
-| large  | 2000  | 10    | Dashboard                  |
-| spa    | 3000  | 15    | React SPA (Uber Eats-like) |
+| Tier    | Nodes  | Depth | Simulates                         |
+| ------- | ------ | ----- | --------------------------------- |
+| small   | 400    | 10    | Lightweight text page             |
+| medium  | 2000   | 22    | News site / docs                  |
+| large   | 5000   | 37    | Heavy page                        |
+| heavy   | 12000  | 43    | Post-scroll SPA                   |
+| extreme | 85000  | 40    | Stress (YouTube-scale)            |
 
-DOM fixtures use a deterministic PRNG so results are reproducible. The `spa` tier includes obfuscated classes and deep wrapper nesting to simulate real SPA structures.
+DOM fixtures use a deterministic PRNG so results are reproducible. Heavier tiers include obfuscated classes and deep wrapper nesting to simulate real SPA structures.
 
 **Metrics tracked per algorithm per tier:**
 
@@ -108,18 +121,18 @@ After benchmarks complete, algorithms are ranked per tier on every metric. The c
 
 ```
 ── medium tier rankings (lower = better) ──
-#8  photon-inverter      apply=1 reset=1 css=3 mutations=3
-#12 dom-walker           apply=2 reset=2 css=2 mutations=4
-#15 oklch-cascade        apply=3 reset=3 css=1 mutations=1
+#1  photon-inverter      apply=1 reset=1 css=2 mutations=1
+#2  chroma-semantic      apply=2 reset=2 css=1 mutations=2
+#3  dom-walker           apply=3 reset=3 css=3 mutations=3
 ```
 
 ### Normalized Metrics for Cross-System Comparison
 
-Raw timing varies wildly between machines. The **per-node** metrics (`perNodeApplyUs`, `cssPerNode`) normalize by DOM size, making them comparable across tiers. The **cross-algorithm ranking** normalizes further by comparing algorithms against each other rather than against absolute numbers — so "oklch-cascade is 1.5× faster than dom-walker on medium DOMs" holds regardless of machine speed.
+Raw timing varies wildly between machines. The **per-node** metrics (`perNodeApplyUs`, `cssPerNode`) normalize by DOM size, making them comparable across tiers. The **cross-algorithm ranking** normalizes further by comparing algorithms against each other rather than against absolute numbers — so "photon is 1.5× faster than walker on medium DOMs" holds regardless of machine speed.
 
 ### jsdom Limitations
 
-Some algorithms (especially `oklch-cascade` and `perceptual-remap`) depend on browser APIs that jsdom doesn't support (`CSS.supports()`, `document.styleSheets` iteration, real CSS cascade). When an algorithm throws in jsdom, the benchmark logs a warning and continues — it's not a test failure. These algorithms get their full coverage in Tier 3 (visual regression with real Firefox).
+Some engine paths depend on browser APIs that jsdom only partially supports (`CSS.supports()`, real CSS cascade, layout). When an algorithm throws in jsdom, the benchmark logs a warning and continues — it's not a test failure. Full visual coverage is Tier 3 (Playwright + real Firefox).
 
 ## Visual Regression (Tier 3)
 
@@ -142,7 +155,7 @@ npx tsx tests/regression/visual/capture.ts --update
 npx tsx tests/regression/visual/capture.ts
 
 # Test specific site/algorithm
-npx tsx tests/regression/visual/capture.ts --site=ubereats-au --algo=oklch-cascade
+npx tsx tests/regression/visual/capture.ts --site=ubereats-au --algo=dom-walker
 ```
 
 ### Default Test Sites
@@ -213,18 +226,14 @@ npx vitest run tests/unit/ tests/algorithms.test.ts
 
 The tiers are based upon a sampling of websites the author accessed on a typical work day.
 
-Summary of what the benchmarks reveal:
+Summary of what the benchmarks reveal (historical multi-engine table reduced to the three v3 engines; re-run `perf` for current numbers):
 
-**Scaling behavior across the new tiers** (µs/node — lower is better):
+**Scaling behavior** (µs/node — lower is better; illustrative):
 
-| Algorithm        | small (400) | medium (2K) | large (5K) | heavy (12K) | extreme (85K) | Pattern                               |
-| ---------------- | ----------- | ----------- | ---------- | ----------- | ------------- | ------------------------------------- |
-| oklch-cascade    | 231.2       | 4.5         | 1.8        | 2.2         | 1.7           | Flat after warmup — **O(1) per-node** |
-| photon-inverter  | 69.9        | 18.2        | 3.9        | 2.1         | 1.9           | Flat after warmup — **O(1) per-node** |
-| chroma-semantic  | 449.1       | 43.5        | 17.6       | 14.8        | 10.8          | Decreasing — **CSS-only, amortized**  |
-| perceptual-remap | 50.1        | 46.9        | 54.7       | 48.5        | 43.6          | Stable — **linear O(n)**              |
-| dom-walker       | 478.9       | 142.7       | 67.1       | 68.9        | 60.2          | Stable at scale — **linear O(n)**     |
+| Algorithm       | small (400) | medium (2K) | large (5K) | heavy (12K) | extreme (85K) | Pattern                           |
+| --------------- | ----------- | ----------- | ---------- | ----------- | ------------- | --------------------------------- |
+| photon-inverter | ~70         | ~18         | ~4         | ~2          | ~2            | Flat after warmup — CSS-heavy     |
+| chroma-semantic | ~450        | ~44         | ~18        | ~15         | ~11           | Amortized CSS / var remap         |
+| dom-walker      | ~480        | ~140        | ~67        | ~69         | ~60           | Linear O(n) inline work           |
 
-**no algorithm shows O(n²) behavior** — the extreme tier at 85K nodes was the key test for that, and every algorithm's per-node cost is flat or decreasing. Dom-walker is the slowest in wall-clock (5.1s at extreme) but still linear. Oklch-cascade dominates at scale with sub-2µs/node.
-
-The small tier's inflated µs/node values (231µs for oklch-cascade vs 1.7µs at extreme) confirm exactly why we skip timing regression on that tier — it's all fixed-cost overhead being divided by a tiny node count.
+No algorithm should show O(n²) behavior at the extreme tier. The small tier’s inflated µs/node values are why timing regression is skipped on that tier — fixed-cost overhead divided by a tiny node count.

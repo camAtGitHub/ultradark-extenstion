@@ -4,10 +4,11 @@
 
 A fast, privacy-respecting dark-mode extension featuring:
 
+- **Three engines + Auto**: Photon (Fast), DOM Walker (Quality), Chroma Semantic (Smart), or Auto (scores and caches the best engine per site)
 - **Regex-based site exclusions** for precise control
-- **Dynamic Contrast Optimizer** (WCAG-aware) to auto-tune contrast on the fly
-- **Worker thread offloading** to keep pages responsive
-- Per-site toggles, AMOLED mode, sliders (brightness/contrast/sepia/grayscale/blue shift)
+- **Optional picture-balance optimizer** (brightness + contrast) — off by default
+- **Worker thread offloading** so sampling stays off the critical path
+- Per-site overrides (activation, algorithm, sliders), global sliders (brightness/contrast/sepia/grayscale/blue shift)
 - Schedule-based auto-enable (night hours)
 - Minimal permissions, no tracking, open source
 
@@ -41,12 +42,17 @@ npm run zip
 ## Features
 
 - **Global toggle** in popup
-- **Modes**: Dynamic (with optimizer) or Static
-- **AMOLED**: true black backgrounds
-- **Per-site**: context menu → "UltraDark: Toggle on this site" / "Exclude this site"
+- **Modes**:
+  - **Photon Inverter** — Fast CSS double-flip failsafe
+  - **DOM Walker** — Quality HSL lightness transform (primary quality engine)
+  - **Chroma Semantic** — Smart CSS-variable / semantic remap for hard sites
+  - **Auto** — Tries engines, scores, caches winner per origin (`autoWinner`)
+- **Picture balance** (optional): jointly nudges brightness and contrast from page samples; default off
+- **Per-site**: Saved Sites popup + context menus — activation (always/night/disabled), algorithm, sliders, skip/force dark
 - **Regex exclusions**: `Options → Regex Exclusions`, supports `/pattern/flags` or plain text
 - **Schedule**: Night window (local time) toggles automatically
 - **Privacy**: no remote calls, persists only to `browser.storage.sync`
+- **No AMOLED mode** — pure-black AMOLED flag was removed in v3
 
 ---
 
@@ -63,12 +69,12 @@ npm run zip
 
 ## Architecture
 
-- **MV3** service worker background: menus, schedule, messaging
-- **Content script**: CSS injection, media inversion, SPA robustness, optimizer trigger
-- **Worker**: computes contrast ratios & suggests contrast % (keeps main thread responsive)
+- **MV2** (Firefox) background script: menus, schedule, messaging
+- **Content script**: FOUC shield, page policy, CSS injection, SPA robustness, optional optimizer
+- **Worker**: picture-balance samples → `{ suggestedBrightness, suggestedContrast }`
 - **Options**: scheduling, regex editor, toolbar popup preference
 - **Saved Sites** (`sites.html`): per-site activation, algorithms, and sliders
-- **Popup**: quick controls & sliders
+- **Popup**: quick controls, mode buttons, sliders
 
 ---
 

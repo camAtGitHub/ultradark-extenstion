@@ -2,8 +2,8 @@
 
 This document describes all keys and data structures used by UltraDark Reader in browser storage APIs.
 
-> **Authoritative source:** `src/types/settings.d.ts` and `src/utils/defaults.ts` (Phase 1 sites schema).  
-> Do not copy stale mode names (`architect` / `surgeon`) from older docs.
+> **Authoritative source:** `src/types/settings.d.ts` and `src/utils/defaults.ts` (v3 engines).  
+> Do not copy stale mode names (`oklch-cascade`, `perceptual-remap`, `architect` / `surgeon`) or `amoled` from older docs.
 
 ## Storage Types
 
@@ -28,13 +28,12 @@ UltraDark Reader uses two browser storage APIs:
 {
   enabled: boolean,           // Global master on/off — false ⇒ never theme any page
   mode: Mode,                 // See Mode union below
-  amoled: boolean,            // Use pure black (#000) for AMOLED displays
   brightness: number,         // 0-100: Brightness adjustment percentage
   contrast: number,           // 50-200: Contrast adjustment percentage
   sepia: number,              // 0-100: Sepia filter percentage
   grayscale: number,          // 0-100: Grayscale filter percentage
   blueShift: number,          // 0-100: Blue light reduction (hue rotation)
-  optimizerEnabled: boolean,  // Enable dynamic contrast optimizer
+  optimizerEnabled: boolean,  // Picture-balance optimizer (brightness + contrast)
   skipDarkSites: boolean,     // Skip theme when site is already dark
   perSite: {                  // Per-origin override configuration
     "[origin]": SiteOverride  // Keys: URL.origin (port-preserving)
@@ -49,16 +48,20 @@ UltraDark Reader uses two browser storage APIs:
 }
 ```
 
-**Mode union (five algorithms):**
+**Mode union (three engines + auto):**
 
 ```typescript
 type Mode =
-  | "photon-inverter"
-  | "dom-walker"
-  | "chroma-semantic"
-  | "oklch-cascade"
-  | "perceptual-remap";
+  | "photon-inverter"   // Fast failsafe: CSS double-flip filter
+  | "dom-walker"        // Quality: bounded HSL lightness transform
+  | "chroma-semantic"   // Smart: var/semantic remap (hard sites)
+  | "auto";             // Score engines, cache winner per origin
+
+/** Concrete engine used for apply/reset (never "auto"). */
+type ConcreteMode = "photon-inverter" | "dom-walker" | "chroma-semantic";
 ```
+
+There is **no AMOLED mode** and no `amoled` field. Legacy `oklch-cascade` / `perceptual-remap` strings are normalized to `chroma-semantic` on read. Unknown mode strings fall back to `dom-walker`.
 
 **SiteOverride:**
 
@@ -69,8 +72,19 @@ type SiteDarkApply = "skip-dark" | "always-apply";
 interface SiteOverride {
   activation?: SiteActivation; // preferred
   darkApply?: SiteDarkApply; // preferred
-  override?: Partial<Settings>; // mode + slider knobs
-  // legacy (still read/migrated; new UI writes activation/darkApply):
+  /**
+   * Theme knobs for this origin. Prefer only: mode, brightness, contrast,
+   * sepia, grayscale, blueShift. Shallow-merged over global Settings.
+   */
+  override?: Partial<Settings>;
+  /**
+   * Cached auto-mode engine winner for this origin (site-level sibling of override).
+   * Written only when user mode is "auto" and selection runs; not overwritten by
+   * explicit mode picks. Cleared only by explicit re-detect (if added).
+   */
+  autoWinner?: ConcreteMode;
+
+  // --- legacy (migrate then stop writing) ---
   enabled?: boolean;
   exclude?: boolean;
   forceDarkMode?: boolean;
@@ -82,14 +96,13 @@ interface SiteOverride {
 ```javascript
 {
   enabled: true,
-  mode: "photon-inverter",
-  amoled: false,
+  mode: "auto",
   brightness: 100,
   contrast: 105,
   sepia: 0,
   grayscale: 0,
   blueShift: 0,
-  optimizerEnabled: true,
+  optimizerEnabled: false,
   skipDarkSites: true,
   perSite: {},
   excludeRegex: [],
@@ -103,28 +116,31 @@ interface SiteOverride {
 ```javascript
 {
   enabled: true,
-  mode: "photon-inverter",
-  amoled: false,
+  mode: "auto",
   brightness: 100,
   contrast: 105,
   sepia: 0,
   grayscale: 0,
   blueShift: 0,
-  optimizerEnabled: true,
+  optimizerEnabled: false,
   skipDarkSites: true,
   perSite: {
     "https://github.com": {
       activation: "always",
       darkApply: "skip-dark",
+      autoWinner: "dom-walker",
       override: {
-        mode: "chroma-semantic",
+        mode: "auto",
         brightness: 95,
         contrast: 110
       }
     },
     "https://news.example.com": {
       activation: "night",
-      darkApply: "always-apply"
+      darkApply: "always-apply",
+      override: {
+        mode: "chroma-semantic"
+      }
     },
     "https://example.com": {
       activation: "disabled"
@@ -146,12 +162,11 @@ interface SiteOverride {
 **What it affects:**
 
 - **enabled**: Master switch. When `false`, **no** page is themed (per-site cannot force on).
-- **mode**: Theme algorithm (`photon-inverter`, `dom-walker`, `chroma-semantic`, `oklch-cascade`, `perceptual-remap`)
-- **amoled**: Changes background toward pure black where supported
+- **mode**: Theme algorithm — `photon-inverter` (Fast), `dom-walker` (Quality), `chroma-semantic` (Smart), or `auto` (scores + caches per-origin winner in `autoWinner`)
 - **brightness / contrast / sepia / grayscale / blueShift**: Slider knobs
-- **optimizerEnabled**: Web worker contrast optimizer
+- **optimizerEnabled**: Optional **picture-balance** worker that jointly nudges **brightness and contrast** from WCAG samples (default **off** so sliders stay user-owned). Result shape: `{ suggestedBrightness, suggestedContrast }`
 - **skipDarkSites**: Global dark-site detection (overridden per-site by `darkApply`)
-- **perSite**: Origin-keyed overrides written from Saved Sites popup / context menus
+- **perSite**: Origin-keyed overrides written from Saved Sites popup / context menus; may include `autoWinner` when mode is `auto`
 - **excludeRegex**: URL patterns to exclude from theming
 - **schedule**: When `enabled`, mutates global `enabled` from start/end window. Per-site `activation: "night"` uses start/end **even if** `schedule.enabled` is false.
 - **openSitesPopupByDefault**: `browser.browserAction.setPopup` path (`src/popup/sites.html` vs `src/popup/index.html`)
@@ -228,10 +243,15 @@ Legacy migration on read (`normalizeSiteOverride`):
 ## Migration Notes
 
 - Settings are merged with defaults on every read; missing fields get DEFAULTS
+- **Legacy `amoled`** is stripped on read (`delete stored.amoled`); not written back
+- **Legacy modes** `oklch-cascade` / `perceptual-remap` → `chroma-semantic` via `normalizeMode()`
+- Unknown mode strings → `dom-walker`
 - Existing `schedule.start` / `schedule.end` values are **not** rewritten on load
 - New installs default schedule window is **23:00–07:00**
+- New installs default **mode: `"auto"`**, **optimizerEnabled: `false`**
 - Per-site UI lives in `src/popup/sites.html` (options page no longer lists sites)
 - Regex patterns support plain strings and `/regex/flags` format
+- `autoWinner` is a sibling of `override` (not inside `override`); written only by auto selection
 
 ---
 

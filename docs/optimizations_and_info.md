@@ -6,12 +6,16 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
 
 - **Popup UI**: `src/popup/` controls the popup sliders and toggles. The popup sends `udr:settings-updated` messages to the active tab.
 - **Content scripts**: `src/content/` contains algorithms and the main entry (`index.ts`) that reads settings and applies the selected algorithm.
-- **Algorithms**:
-  - Photon inverter (`src/content/algorithms/photon-inverter.ts`) - Uses CSS filters via `generatePhotonInverterCSS()`
-  - DOM walker (`src/content/algorithms/dom-walker.ts`) - DOM traversal with color inversion.
-  - Chroma semantic (`src/content/algorithms/chroma-semantic.ts`) - Semantic color palettes based on DOM depth
-  - **IMPORTANT**: All algorithms use the slider settings (brightness, contrast, sepia, grayscale, blueShift) through `applyFilterCss()` in `src/content/index.ts`, which is called for ALL modes before the algorithm-specific function
-  - **NOTE**: DOM walker algorithm has been deprecated and removed as per architectural decision (Ticket UD-001)
+- **Algorithms (v3 — three engines + auto)**:
+  - **Photon inverter** (`src/content/algorithms/photon-inverter.ts`) — Fast failsafe: CSS double-flip filter via `generatePhotonInverterCSS()`; owns the full filter chain (invert + sliders)
+  - **DOM walker** (`src/content/algorithms/dom-walker.ts`) — Quality: bounded HSL lightness transform on backgrounds/text; primary quality engine
+  - **Chroma semantic** (`src/content/algorithms/chroma-semantic.ts`) — Smart: CSS-variable / semantic palette remap for hard sites; degrades toward Photon on failure
+  - **Auto** (`settings.mode === "auto"`) — scores concrete engines, caches winner per origin in `perSite[origin].autoWinner`; `data-udr-mode` is always the concrete engine
+  - User-facing modes: `photon-inverter` | `dom-walker` | `chroma-semantic` | `auto` (no AMOLED; no `oklch-cascade` / `perceptual-remap`)
+  - **Slider / filter contract** (`src/content/index.ts`):
+    - **photon-inverter**: manages its own complete CSS (inversion + brightness/contrast/sepia/grayscale/blueShift). `applyFilterCss()` is **not** the source of truth for photon; do not call it first for a cold photon apply
+    - **dom-walker / chroma-semantic**: `applyFilterCss()` runs **first** for slider filters on `<html>` (`invert: false`); the algorithm must **not** re-apply those slider values
+    - Fast slider path: `reapplySliderSettings()` — photon regenerates its CSS; others use `applyFilterCss()` only
 - **Instant Shield (Anti-FOUC / Anti-FOUW)**:
   - **Shared page policy** (`src/content/page-policy.ts`): pure decisions only
     - `isThemeableDocument(doc, loc)` — contentType-first: HTML-family only when `contentType` is set; **pathname-only** media extension denylist when `contentType` is empty (query string ignored); protocol denylist
@@ -27,22 +31,20 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
   - `shouldApply` is enable/exclude only — callers always pair it with `isThemeableDocument` (media/protocol is orthogonal)
   - `removeShield()` is a **hard remove** of the shield style node including detection-alias ids (`_udr-shield-detection`, `_udr-shield-hidden`) — not a `style.opacity` fade on a non-rendered `<style>`
   - Shield is temporary dim only; replaced by real algorithms once ready; photon path also removes pre-inject before filter apply
-- **Shared CSS builder**: `src/content/style-template.ts` builds the injected CSS using brightness/contrast/etc.
+- **Shared CSS builder**: `src/content/style-template.ts` builds the injected CSS using brightness/contrast/etc. (used by non-photon paths and filter reapply)
 - **CSS Variable Hijacking**:
   - `processCSSVariables()` in `src/content/algorithms/chroma-semantic.ts` - Scans for CSS Custom Properties on :root and html
   - Identifies color variables by pattern matching (background/bg/surface/canvas/panel for backgrounds, text/foreground/color/fg for text)
   - Injects a single `<style id="udr-css-hijack">` block that overrides all matched variables globally
   - O(1) global theming - changing one :root variable updates the entire page instantly
   - Cleaned up by `resetChromaSemantic()` when switching modes
-- **Contrast Optimizer**: `src/content/optimizer-worker.ts` is a Web Worker that analyzes page contrast and automatically adjusts contrast settings:
-  - Samples up to 120 text elements from the page
-  - Calculates WCAG-compliant contrast ratios using relative luminance
-  - Suggests contrast adjustments when median contrast is < 4.5 (too low) or > 9 (too harsh)
-  - **IMPORTANT**: When optimizer is enabled, it overrides manual contrast slider values
-  - The optimizer persists its changes to storage, updating both UI sliders and applied styles
-  - Uses OffscreenCanvas which normalizes colors to hex format (both `#rgb` and `#rrggbb`)
-  - Debug logs can be enabled via the "Enable debug logging" option to see full analysis details
-  - **UX Consideration**: Contrast slider is disabled (greyed out) when optimizer is enabled to prevent user confusion
+- **Picture-balance optimizer** (optional, default **off**): `src/content/optimizer-worker.ts` + pure math in `src/utils/picture-balance.ts`:
+  - Samples text elements after theme apply (deferred via `requestIdleCallback`)
+  - Calculates WCAG contrast ratios and fg/bg luminances
+  - Jointly nudges **brightness and contrast** toward a readable band — never force-sets contrast to a fixed “OK” value (e.g. 110)
+  - Result: `{ suggestedBrightness, suggestedContrast }` (clamped); persisted to storage when enabled
+  - When disabled, sliders stay fully user-owned
+  - Uses OffscreenCanvas in the worker for color normalization; debug via “Enable debug logging”
 - **Dark Detection**: `src/utils/dark-detection.ts` - Lean detection strategy (no metadata guessing):
   - `isAlreadyDarkTheme()` - Main detection function using only browser standards and visual reality
   - **CHECK 1 - Browser Standards**: Reads `color-scheme` CSS property from computed styles (official standard)
@@ -55,7 +57,7 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
   - Triggered when `isAlreadyDarkTheme()` returns true (site is already dark)
   - Sets `data-udr-state="passive"` on `<html>` element
   - Only applies minimal polish: slightly dims images/videos (opacity: 0.9) to match dark ambiance
-  - Does NOT modify backgrounds, text colors, or apply any algorithms (Photon/Chroma)
+  - Does NOT modify backgrounds, text colors, or apply any algorithms (Photon/Walker/Chroma)
   - Prevents "double inversion" that would break native dark themes
   - Cleaned up by `removeCss()` when extension is disabled or settings change
 
@@ -65,7 +67,7 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
 2. Setting is saved via `setSettings()` from `src/utils/storage.ts`
 3. Popup sends message: `browser.tabs.sendMessage(tab.id, { type: "udr:settings-updated" })`
 4. Content script (`src/content/index.ts`) receives message and re-applies the theme
-5. Content script reads settings and calls the appropriate algorithm based on `settings.mode`
+5. Content script reads settings and routes via `applyCss` / mode-switch / slider reapply based on `settings.mode` (and `autoWinner` when mode is `auto`)
 
 ## Code style
 
@@ -94,18 +96,17 @@ This repository is a browser extension built with TypeScript and Vite. Key areas
 
 ## Notes from initial exploration:
 
-- No existing `AGENTS.md` files; this file applies repo-wide.
+- `AGENTS.md` is the repo-wide agent guide for scripts, style, and MV2 constraints.
 - Tests and lint already set up in `package.json`.
 - Settings changes propagate through `udr:settings-updated` messages handled in `src/content/index.ts`.
 - Build order is important: `vite build` first, then `build:scripts` to avoid wiping the dist folder.
-- **All three algorithms use the slider settings**: `src/content/index.ts` calls `applyFilterCss(s)` for ALL modes, which applies brightness/contrast/sepia/grayscale/blueShift via CSS filters.
-- **Optimizer Worker Considerations**:
-  - The optimizer runs asynchronously in a Web Worker for performance
-  - Race condition fixed: debug mode must be set before sending samples to worker
-  - Worker uses postMessage for debug logging back to content script
-  - Color parsing handles both rgba() and hex formats due to OffscreenCanvas normalization
-  - Optimizer changes are persisted to storage (respects per-site vs global settings)
-  - When optimizer is active, the contrast slider in popup is disabled to prevent conflicts
+- **Slider ownership**: Photon owns invert + adjustments in its CSS; Walker/Chroma use `applyFilterCss()` for adjustments only (see algorithm contract above).
+- **Picture-balance optimizer**:
+  - Default `optimizerEnabled: false`
+  - Runs asynchronously in a Web Worker when enabled
+  - Suggests both brightness and contrast (`OptimizerResult`)
+  - Changes persist to storage (respects per-site vs global settings)
+  - Pure suggestion math lives in `src/utils/picture-balance.ts`
 
 ## Performance Optimizations & Gotchas
 
