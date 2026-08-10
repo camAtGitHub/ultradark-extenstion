@@ -1,11 +1,17 @@
 // File: src/content/algorithms/dom-walker.ts
 
 /**
- * Algorithm 2: "DOM Walker" (Intermediate / Style Parsing)
+ * Algorithm 2: "DOM Walker" (Quality default)
  *
- * Strategy: Recursive DOM Traversal & Computed Style Replacement
+ * Strategy: Bounded DOM traversal & computed-style HSL lightness transform
  * Complexity: O(n) where n is DOM nodes
  * Use Case: Standard websites, blogs, documentation where readability is key
+ *
+ * Contract:
+ * - BG: if L > 50 invert L; FG: if L < 50 invert L; preserve H/S
+ * - Transparent nodes left transparent (canvas + opaque ancestors provide backdrop)
+ * - Does NOT apply brightness/contrast filters (index applyFilterCss owns those)
+ * - Photon fallback only when !document.body or node/time budget exceeded
  */
 
 import type { Settings } from "../../types/settings";
@@ -13,19 +19,49 @@ import { debugSync } from "../../utils/logger";
 import { applyPhotonInverter } from "./photon-inverter";
 import { parseRgbFast, isTransparentFast } from "../../utils/color-utils";
 
+/** Style tag id for html/body dark canvas foundation */
+export const WALKER_BASE_STYLE_ID = "udr-walker-base";
+
+/** Lightness threshold (0–100). BG inverts above; FG inverts below. Mid-tones unchanged. */
+export const LIGHTNESS_THRESHOLD = 50;
+
+/** Fallback dark canvas when html/body computed bg is transparent */
+const CANVAS_FALLBACK_DARK = "#121212";
+
+/** rAF batch size for main walk */
+const BATCH_SIZE = 500;
+
+/** Soft budgets: if exceeded after a batch, degrade to Photon after full reset */
+const NODE_BUDGET = 40_000;
+const TIME_BUDGET_MS = 4_000;
+
+/** Maximum number of elements queued in pendingMutations; excess is silently dropped */
+const MAX_PENDING_MUTATIONS = 2000;
+
 const processedElements = new Set<HTMLElement>();
 let mutationObserver: MutationObserver | null = null;
+let mutationDebounceTimer: number | null = null;
+let batchRafId: number | null = null;
+let interactionScrollTimer: number | null = null;
+let interactionInputTimer: number | null = null;
+let isUserInteracting = false;
+let scrollHandler: (() => void) | null = null;
+let inputHandler: (() => void) | null = null;
+let pendingMutations: Element[] = [];
+
+/** Active apply generation — ignore stale rAF callbacks after reset */
+let applyGeneration = 0;
 
 /**
  * Color conversion utilities
  */
-interface RGB {
+export interface RGB {
   r: number;
   g: number;
   b: number;
 }
 
-interface HSL {
+export interface HSL {
   h: number; // 0-360
   s: number; // 0-100
   l: number; // 0-100
@@ -34,15 +70,15 @@ interface HSL {
 /**
  * Convert RGB to HSL
  */
-function rgbToHsl(r: number, g: number, b: number): HSL {
+export function rgbToHsl(r: number, g: number, b: number): HSL {
   r /= 255;
   g /= 255;
   b /= 255;
 
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
-  let h = 0,
-    s = 0;
+  let h = 0;
+  let s = 0;
   const l = (max + min) / 2;
 
   if (max !== min) {
@@ -68,17 +104,19 @@ function rgbToHsl(r: number, g: number, b: number): HSL {
 /**
  * Convert HSL to RGB
  */
-function hslToRgb(h: number, s: number, l: number): RGB {
+export function hslToRgb(h: number, s: number, l: number): RGB {
   h /= 360;
   s /= 100;
   l /= 100;
 
-  let r, g, b;
+  let r: number;
+  let g: number;
+  let b: number;
 
   if (s === 0) {
     r = g = b = l;
   } else {
-    const hue2rgb = (p: number, q: number, t: number) => {
+    const hue2rgb = (p: number, q: number, t: number): number => {
       if (t < 0) t += 1;
       if (t > 1) t -= 1;
       if (t < 1 / 6) return p + (q - p) * 6 * t;
@@ -103,17 +141,26 @@ function hslToRgb(h: number, s: number, l: number): RGB {
 }
 
 /**
- * Invert lightness of a color while preserving hue and saturation
- * Backgrounds: If L > 50%, invert
- * Foregrounds: If L < 50%, invert
+ * Invert lightness while preserving hue and saturation.
+ *
+ * Mid-tone policy (threshold = LIGHTNESS_THRESHOLD, default 50):
+ * - Background: invert only when L > threshold (light → dark). Dark and mid bg unchanged.
+ * - Foreground: invert only when L < threshold (dark → light). Light and mid fg unchanged.
+ *
+ * Returns null when no transform applies (caller must not write an inline).
  */
-function invertLightness(rgb: RGB, isBackground: boolean): string {
+export function invertLightness(rgb: RGB, isBackground: boolean): string | null {
   const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
 
-  // Invert lightness based on whether it's background or foreground
-  if (isBackground && hsl.l > 50) {
+  if (isBackground) {
+    if (hsl.l <= LIGHTNESS_THRESHOLD) {
+      return null;
+    }
     hsl.l = 100 - hsl.l;
-  } else if (!isBackground && hsl.l < 50) {
+  } else {
+    if (hsl.l >= LIGHTNESS_THRESHOLD) {
+      return null;
+    }
     hsl.l = 100 - hsl.l;
   }
 
@@ -122,29 +169,140 @@ function invertLightness(rgb: RGB, isBackground: boolean): string {
 }
 
 /**
- * Process a batch of elements
+ * Compute inverted bg string for canvas base, or null if already dark.
+ * Transparent → fixed dark canvas foundation.
+ */
+export function canvasColorForBackground(bgColor: string): string | null {
+  if (isTransparentFast(bgColor)) {
+    return CANVAS_FALLBACK_DARK;
+  }
+  const rgb = parseRgbFast(bgColor);
+  if (!rgb) {
+    return null;
+  }
+  return invertLightness(rgb, true);
+}
+
+function removeWalkerCanvasBase(): void {
+  const existing = document.getElementById(WALKER_BASE_STYLE_ID);
+  if (existing && existing.parentNode) {
+    existing.parentNode.removeChild(existing);
+  }
+}
+
+/**
+ * Ensure html/body have a dark canvas when computed bg is light or transparent.
+ * Uses a single style tag rather than random inlines so reset is deterministic.
+ */
+function ensureWalkerCanvasBase(): void {
+  removeWalkerCanvasBase();
+
+  const rules: string[] = [];
+
+  const html = document.documentElement;
+  if (html) {
+    const htmlBg = getComputedStyle(html).backgroundColor;
+    const htmlCanvas = canvasColorForBackground(htmlBg);
+    if (htmlCanvas) {
+      rules.push(`html { background-color: ${htmlCanvas} !important; }`);
+    }
+  }
+
+  const body = document.body;
+  if (body) {
+    const bodyBg = getComputedStyle(body).backgroundColor;
+    const bodyCanvas = canvasColorForBackground(bodyBg);
+    if (bodyCanvas) {
+      rules.push(`body { background-color: ${bodyCanvas} !important; }`);
+    }
+  }
+
+  if (rules.length === 0) {
+    return;
+  }
+
+  const style = document.createElement("style");
+  style.id = WALKER_BASE_STYLE_ID;
+  style.textContent = rules.join("\n");
+  const parent = document.head || document.documentElement;
+  parent.appendChild(style);
+  debugSync("[DOM Walker] Canvas base installed:", rules.length, "rules");
+}
+
+interface StyleChange {
+  el: HTMLElement;
+  bg?: string;
+  color?: string;
+  borderColor?: string;
+}
+
+/**
+ * Read computed styles and plan HSL transforms (no writes).
+ * Transparent backgrounds are left alone — never painted with parent color.
+ */
+function planStyleChanges(el: HTMLElement, computed: CSSStyleDeclaration): StyleChange | null {
+  const change: StyleChange = { el };
+  let hasChanges = false;
+
+  const bgColor = computed.backgroundColor;
+  if (bgColor && !isTransparentFast(bgColor)) {
+    const rgb = parseRgbFast(bgColor);
+    if (rgb) {
+      const inverted = invertLightness(rgb, true);
+      if (inverted) {
+        change.bg = inverted;
+        hasChanges = true;
+      }
+    }
+  }
+
+  const textColor = computed.color;
+  if (textColor && !isTransparentFast(textColor)) {
+    const rgb = parseRgbFast(textColor);
+    if (rgb) {
+      const inverted = invertLightness(rgb, false);
+      if (inverted) {
+        change.color = inverted;
+        hasChanges = true;
+      }
+    }
+  }
+
+  const borderColor = computed.borderColor;
+  if (borderColor && !isTransparentFast(borderColor)) {
+    const rgb = parseRgbFast(borderColor);
+    if (rgb) {
+      // Borders use foreground-style invert (dark borders → light)
+      const inverted = invertLightness(rgb, false);
+      if (inverted) {
+        change.borderColor = inverted;
+        hasChanges = true;
+      }
+    }
+  }
+
+  return hasChanges ? change : null;
+}
+
+function applyStyleChanges(changes: StyleChange[]): void {
+  for (const change of changes) {
+    if (change.bg) change.el.style.backgroundColor = change.bg;
+    if (change.color) change.el.style.color = change.color;
+    if (change.borderColor) change.el.style.borderColor = change.borderColor;
+  }
+}
+
+/**
+ * Process a batch of elements (mutation path)
  */
 function processBatch(elements: Element[], startIndex: number, batchSize: number): number {
   const endIndex = Math.min(startIndex + batchSize, elements.length);
   let scanned = 0;
 
-  interface StyleRead {
-    el: HTMLElement;
-    computed: CSSStyleDeclaration;
-  }
-  interface StyleChange {
-    el: HTMLElement;
-    bg?: string;
-    color?: string;
-    borderColor?: string;
-  }
-
-  const styleReads: StyleRead[] = [];
+  const styleReads: Array<{ el: HTMLElement; computed: CSSStyleDeclaration }> = [];
 
   for (let i = startIndex; i < endIndex; i++) {
     const element = elements[i];
-
-    // Skip if already processed
     if (!(element instanceof HTMLElement)) continue;
     if (processedElements.has(element)) continue;
     styleReads.push({ el: element, computed: getComputedStyle(element) });
@@ -154,56 +312,45 @@ function processBatch(elements: Element[], startIndex: number, batchSize: number
   const changes: StyleChange[] = [];
 
   for (const { el, computed } of styleReads) {
-    const change: StyleChange = { el };
-    let hasChanges = false;
-
-    // Process background color
-    const bgColor = computed.backgroundColor;
-    if (bgColor && !isTransparentFast(bgColor)) {
-      const rgb = parseRgbFast(bgColor);
-      if (rgb) {
-        change.bg = invertLightness(rgb, true);
-        hasChanges = true;
-      }
-    }
-    // Transparent elements left as-is — overlay divs over images must stay transparent.
-
-    // Process text color
-    const textColor = computed.color;
-    if (textColor) {
-      const rgb = parseRgbFast(textColor);
-      if (rgb) {
-        change.color = invertLightness(rgb, false);
-        hasChanges = true;
-      }
-    }
-
-    // Process border colors
-    const borderColor = computed.borderColor;
-    if (borderColor && !isTransparentFast(borderColor)) {
-      const rgb = parseRgbFast(borderColor);
-      if (rgb) {
-        change.borderColor = invertLightness(rgb, false);
-        hasChanges = true;
-      }
-    }
-
-    if (hasChanges) {
-      changes.push(change);
+    const planned = planStyleChanges(el, computed);
+    if (planned) {
+      changes.push(planned);
     }
     processedElements.add(el);
   }
 
-  for (const change of changes) {
-    if (change.bg) change.el.style.backgroundColor = change.bg;
-    if (change.color) change.el.style.color = change.color;
-    if (change.borderColor) change.el.style.borderColor = change.borderColor;
-  }
-
+  applyStyleChanges(changes);
   return scanned;
 }
 
+function clearInteractionTimers(): void {
+  if (interactionScrollTimer !== null) {
+    clearTimeout(interactionScrollTimer);
+    interactionScrollTimer = null;
+  }
+  if (interactionInputTimer !== null) {
+    clearTimeout(interactionInputTimer);
+    interactionInputTimer = null;
+  }
+  isUserInteracting = false;
+}
+
+function cancelBatchRaf(): void {
+  if (batchRafId !== null) {
+    cancelAnimationFrame(batchRafId);
+    batchRafId = null;
+  }
+}
+
+/**
+ * Complete reset: base style tag, processed inlines, observers, timers, queues.
+ * Safe if never applied.
+ */
 export function resetDomWalker(): void {
+  // Invalidate any in-flight rAF batches from a prior apply
+  applyGeneration += 1;
+  cancelBatchRaf();
+
   pruneDetachedElements();
   processedElements.forEach((el) => {
     el.style.backgroundColor = "";
@@ -211,6 +358,8 @@ export function resetDomWalker(): void {
     el.style.borderColor = "";
   });
   processedElements.clear();
+
+  removeWalkerCanvasBase();
 
   if (mutationObserver) {
     mutationObserver.disconnect();
@@ -221,6 +370,9 @@ export function resetDomWalker(): void {
     clearTimeout(mutationDebounceTimer);
     mutationDebounceTimer = null;
   }
+
+  pendingMutations = [];
+  clearInteractionTimers();
 
   if (scrollHandler) {
     document.removeEventListener("scroll", scrollHandler);
@@ -240,37 +392,40 @@ export function applyDomWalker(settings: Settings): void {
 
   // Safety guard: Check if document.body exists
   if (!document.body) {
-    debugSync("[DOM Walker] ⚠️ document.body not available, falling back to Photon Inverter");
+    debugSync("[DOM Walker] document.body not available, falling back to Photon Inverter");
     applyPhotonInverter(settings);
     return;
   }
 
   resetDomWalker();
 
-  // Use TreeWalker for efficient DOM traversal
+  // Canvas foundation before walk so transparent regions sit on dark backdrop
+  ensureWalkerCanvasBase();
+
+  const generation = applyGeneration;
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, null);
+  const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+  let nodesProcessed = 0;
+  let fellBackToPhoton = false;
 
   debugSync("[DOM Walker] Starting Lazy Traversal");
 
-  const BATCH_SIZE = 500;
-
-  /**
-   * OPTIMIZATION 9: Batch Style Application
-   *
-   * Strategy: Separate style reads from writes to minimize reflows
-   * - PHASE 1: Read all computed styles (batch reads)
-   * - PHASE 2: Calculate new values (no DOM access)
-   * - PHASE 3: Apply all style changes in batch (single reflow)
-   */
-  interface StyleChange {
-    el: HTMLElement;
-    bg?: string;
-    color?: string;
-    borderColor?: string;
+  function degradeToPhoton(reason: string): void {
+    if (fellBackToPhoton) return;
+    fellBackToPhoton = true;
+    debugSync("[DOM Walker] Budget/fallback → Photon:", reason);
+    resetDomWalker();
+    applyPhotonInverter(settings);
   }
 
-  // Lazy Streaming Implementation
   function processNextBatch(): void {
+    batchRafId = null;
+
+    // Stale after reset/mode switch
+    if (generation !== applyGeneration) {
+      return;
+    }
+
     let processedCount = 0;
     let node = walker.currentNode;
 
@@ -288,62 +443,24 @@ export function applyDomWalker(settings: Settings): void {
         });
         processedCount++;
       }
-      node = walker.nextNode();
+      node = walker.nextNode() as Node | null;
     }
 
     // PHASE 2: Calculate new values (no DOM access)
     const changes: StyleChange[] = [];
 
-    for (const { node, computed } of styleReads) {
-      const change: StyleChange = { el: node };
-      let hasChanges = false;
-
-      // Background
-      const bgColor = computed.backgroundColor;
-      if (bgColor && !isTransparentFast(bgColor)) {
-        const rgb = parseRgbFast(bgColor);
-        if (rgb) {
-          change.bg = invertLightness(rgb, true);
-          hasChanges = true;
-        }
+    for (const { node: el, computed } of styleReads) {
+      const planned = planStyleChanges(el, computed);
+      if (planned) {
+        changes.push(planned);
       }
-      // Note: transparent elements are intentionally left transparent.
-      // Applying an inherited parent colour makes overlay/decorative divs
-      // opaque, which covers images sitting beneath them.
-
-      // Text color
-      const textColor = computed.color;
-      if (textColor) {
-        const rgb = parseRgbFast(textColor);
-        if (rgb) {
-          change.color = invertLightness(rgb, false);
-          hasChanges = true;
-        }
-      }
-
-      // Border
-      const borderColor = computed.borderColor;
-      if (borderColor && !isTransparentFast(borderColor)) {
-        const rgb = parseRgbFast(borderColor);
-        if (rgb) {
-          change.borderColor = invertLightness(rgb, false);
-          hasChanges = true;
-        }
-      }
-
-      if (hasChanges) {
-        changes.push(change);
-      }
-
-      processedElements.add(node);
+      processedElements.add(el);
     }
 
     // PHASE 3: Apply all style changes in batch (single reflow)
-    for (const change of changes) {
-      if (change.bg) change.el.style.backgroundColor = change.bg;
-      if (change.color) change.el.style.color = change.color;
-      if (change.borderColor) change.el.style.borderColor = change.borderColor;
-    }
+    applyStyleChanges(changes);
+
+    nodesProcessed += styleReads.length;
 
     debugSync(
       "[DOM Walker] Processed batch:",
@@ -353,9 +470,21 @@ export function applyDomWalker(settings: Settings): void {
       "style changes"
     );
 
+    // Optional budget → Photon after complete walker reset
+    const elapsed =
+      (typeof performance !== "undefined" ? performance.now() : Date.now()) - startTime;
+    if (nodesProcessed > NODE_BUDGET || elapsed > TIME_BUDGET_MS) {
+      degradeToPhoton(
+        nodesProcessed > NODE_BUDGET
+          ? `nodes ${nodesProcessed} > ${NODE_BUDGET}`
+          : `elapsed ${Math.round(elapsed)}ms > ${TIME_BUDGET_MS}ms`
+      );
+      return;
+    }
+
     // Continue if more elements remain
     if (node) {
-      requestAnimationFrame(processNextBatch);
+      batchRafId = requestAnimationFrame(processNextBatch);
     } else {
       debugSync("[DOM Walker] DOM traversal complete");
       setupOptimizedMutationObserver();
@@ -363,7 +492,7 @@ export function applyDomWalker(settings: Settings): void {
   }
 
   // Start processing
-  requestAnimationFrame(processNextBatch);
+  batchRafId = requestAnimationFrame(processNextBatch);
 }
 
 /**
@@ -375,15 +504,6 @@ export function applyDomWalker(settings: Settings): void {
  * 3. Skip processing during user interaction (scroll, input)
  * 4. Use requestIdleCallback for non-urgent processing
  */
-let pendingMutations: Element[] = [];
-let mutationDebounceTimer: number | null = null;
-let isUserInteracting = false;
-let scrollHandler: (() => void) | null = null;
-let inputHandler: (() => void) | null = null;
-
-/** Maximum number of elements queued in pendingMutations; excess is silently dropped */
-const MAX_PENDING_MUTATIONS = 2000;
-
 function pruneDetachedElements(): void {
   for (const el of processedElements) {
     if (!el.isConnected) {
@@ -398,16 +518,24 @@ function setupOptimizedMutationObserver(): void {
   }
 
   // Register interaction listeners (stored for later removal in resetDomWalker)
-  scrollHandler = () => {
+  scrollHandler = (): void => {
     isUserInteracting = true;
-    setTimeout(() => {
+    if (interactionScrollTimer !== null) {
+      clearTimeout(interactionScrollTimer);
+    }
+    interactionScrollTimer = window.setTimeout(() => {
       isUserInteracting = false;
+      interactionScrollTimer = null;
     }, 150);
   };
-  inputHandler = () => {
+  inputHandler = (): void => {
     isUserInteracting = true;
-    setTimeout(() => {
+    if (interactionInputTimer !== null) {
+      clearTimeout(interactionInputTimer);
+    }
+    interactionInputTimer = window.setTimeout(() => {
       isUserInteracting = false;
+      interactionInputTimer = null;
     }, 100);
   };
   document.addEventListener("scroll", scrollHandler, { passive: true });
@@ -447,7 +575,10 @@ function setupOptimizedMutationObserver(): void {
         mutation.target instanceof HTMLElement &&
         (mutation.attributeName === "style" || mutation.attributeName === "class")
       ) {
+        // Re-process style/class changes: allow already-processed nodes to be re-queued
+        // by clearing them from the processed set first so plan runs again.
         if (pendingMutations.length < MAX_PENDING_MUTATIONS) {
+          processedElements.delete(mutation.target);
           pendingMutations.push(mutation.target);
         }
       }
@@ -478,7 +609,7 @@ function setupOptimizedMutationObserver(): void {
 
     debugSync("[DOM Walker] Optimized MutationObserver attached to body");
   } else {
-    debugSync("[DOM Walker] ⚠️ document.body disappeared, cannot attach MutationObserver");
+    debugSync("[DOM Walker] document.body disappeared, cannot attach MutationObserver");
   }
 }
 
