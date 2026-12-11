@@ -35,6 +35,9 @@ export const FRAMEWORK_PATTERNS: ReadonlyArray<{
   { pattern: /^--next-/, name: "nextjs" },
 ];
 
+/** Custom-property names declared in a rule's cssText, e.g. "--bs-body-bg". */
+const CUSTOM_PROPERTY_NAME = /--[\w-]+(?=\s*:)/g;
+
 let activationAttrs: Set<string> | null = null;
 let restoreActivation: (() => void) | null = null;
 
@@ -192,8 +195,12 @@ export function detectFramework(): FrameworkInfo {
               r instanceof CSSStyleRule &&
               (r.selectorText === ":root" || r.selectorText === "html")
             ) {
+              // FRAMEWORK_PATTERNS are anchored (/^--bs-/), so test each
+              // declared custom-property name, not the whole rule text
+              // (":root { --bs-… }" never starts with "--").
+              const varNames = r.cssText.match(CUSTOM_PROPERTY_NAME) ?? [];
               for (const fw of FRAMEWORK_PATTERNS) {
-                if (fw.pattern.test(r.cssText)) {
+                if (varNames.some((name) => fw.pattern.test(name))) {
                   info.name = fw.name;
                   info.detected = true;
                   break outer;
