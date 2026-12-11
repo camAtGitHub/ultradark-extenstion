@@ -24,7 +24,11 @@ function getCompiledRegexList(patterns: string[]): RegExp[] {
     try {
       // Allow naked strings or /expr/flags
       const m = p.match(/^\/(.+)\/([gimsuy]*)$/);
-      compiled.push(m ? new RegExp(m[1], m[2]) : new RegExp(p));
+      // Drop g/y: they make .test() stateful (lastIndex), and these RegExp
+      // objects are cached and reused, so a /…/g exclusion matched on one
+      // tick and missed on the next, toggling dark mode on and off.
+      const flags = m ? m[2].replace(/[gy]/g, "") : "";
+      compiled.push(m ? new RegExp(m[1], flags) : new RegExp(p));
     } catch {
       // ignore invalid patterns
     }
