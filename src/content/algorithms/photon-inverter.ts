@@ -193,6 +193,23 @@ export function applyPhotonInverter(settings: Settings): void {
 }
 
 /**
+ * Temporarily clear the white inline backgrounds Photon Inverter painted onto
+ * transparent elements, so dark detection can read the page's own colours.
+ * Returns a function that puts them back. Call both in the same task so the
+ * page never paints in between.
+ */
+export function suspendPhotonBackgroundFixes(): () => void {
+  const saved: Array<[HTMLElement, string]> = [];
+  document.querySelectorAll<HTMLElement>(`[${DATA_FIX_ATTR}]`).forEach((el) => {
+    saved.push([el, el.style.backgroundColor]);
+    el.style.backgroundColor = "";
+  });
+  return (): void => {
+    for (const [el, bg] of saved) el.style.backgroundColor = bg;
+  };
+}
+
+/**
  * Remove the Photon Inverter styles and DOM modifications
  */
 export function removePhotonInverter(): void {

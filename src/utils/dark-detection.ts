@@ -8,6 +8,16 @@ const ROOT_DARK_RATIO_THRESHOLD = 0.32;
 const MAX_SAMPLES = 28;
 const MIN_SAMPLE_WEIGHT = 10.0; // Guard against low-confidence detections from early CSS loading
 
+export interface DarkDetectionOptions {
+  /**
+   * Skip the "UltraDark is already on this page" guard. Only pass this when the
+   * caller has already switched UltraDark's own styles and inline overrides off
+   * (see withExtensionStylesSuspended in content/index.ts), so what is sampled
+   * is the page's own colours.
+   */
+  ignoreExtensionMarkers?: boolean;
+}
+
 /**
  * ADVANCED DARK DETECTION
  *
@@ -16,7 +26,7 @@ const MIN_SAMPLE_WEIGHT = 10.0; // Guard against low-confidence detections from 
  * 2. Fallback sampling of direct body children if semantic selectors fail (prevents Valid=0).
  * 3. Robust RGBA parsing.
  */
-export function isAlreadyDarkTheme(): boolean {
+export function isAlreadyDarkTheme(options: DarkDetectionOptions = {}): boolean {
   const html = document.documentElement;
   const body = document.body;
 
@@ -35,7 +45,10 @@ export function isAlreadyDarkTheme(): boolean {
   const hasUdrAppliedAttr = html.getAttribute("udr-applied") === "true";
 
   console.log("[UltraDark Dark Detection] Checking Extension Markers...");
-  if (hasUdrStyle || hasUdrPreinject || hasUdrShield || hasUdrAppliedAttr) {
+  if (
+    !options.ignoreExtensionMarkers &&
+    (hasUdrStyle || hasUdrPreinject || hasUdrShield || hasUdrAppliedAttr)
+  ) {
     console.log(
       "[UltraDark Dark Detection] ✅ Extension styles detected. Aborting detection to prevent false positives."
     );

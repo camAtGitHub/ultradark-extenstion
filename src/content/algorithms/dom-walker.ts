@@ -203,6 +203,25 @@ function processBatch(elements: Element[], startIndex: number, batchSize: number
   return scanned;
 }
 
+/**
+ * Temporarily clear the inline backgrounds DOM Walker wrote, so dark detection
+ * can read the page's own colours. Returns a function that puts them back.
+ * DOM Walker's own MutationObserver ignores these writes because every element
+ * touched here is already in processedElements.
+ */
+export function suspendDomWalkerBackgrounds(): () => void {
+  const saved: Array<[HTMLElement, string]> = [];
+  processedElements.forEach((el) => {
+    if (el.style.backgroundColor) {
+      saved.push([el, el.style.backgroundColor]);
+      el.style.backgroundColor = "";
+    }
+  });
+  return (): void => {
+    for (const [el, bg] of saved) el.style.backgroundColor = bg;
+  };
+}
+
 export function resetDomWalker(): void {
   pruneDetachedElements();
   processedElements.forEach((el) => {

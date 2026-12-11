@@ -7,10 +7,18 @@ import { getSettings, setSettings } from "../utils/storage";
 import { urlExcluded } from "../utils/regex";
 import { isAlreadyDarkTheme } from "../utils/dark-detection";
 import { debugSync, initDebugCache, updateDebugCache } from "../utils/logger";
-import { applyPhotonInverter, removePhotonInverter } from "./algorithms/photon-inverter";
+import {
+  applyPhotonInverter,
+  removePhotonInverter,
+  suspendPhotonBackgroundFixes,
+} from "./algorithms/photon-inverter";
 import { detectFramework } from "../utils/native-dark";
 import { applyChromaSemantic, resetChromaSemantic } from "./algorithms/chroma-semantic";
-import { applyDomWalker, resetDomWalker } from "./algorithms/dom-walker";
+import {
+  applyDomWalker,
+  resetDomWalker,
+  suspendDomWalkerBackgrounds,
+} from "./algorithms/dom-walker";
 import { applyOklchCascade, resetOklchCascade } from "./algorithms/oklch-cascade";
 import { applyPerceptualRemap, resetPerceptualRemap } from "./algorithms/perceptual-remap";
 import { buildCss, ensureStyleTag } from "./style-template";
@@ -509,6 +517,48 @@ function collectContrastSamples(): Promise<Array<{ fg: string; bg: string }>> {
 }
 
 /**
+ * Run fn with every UltraDark stylesheet switched off and the inline
+ * backgrounds our algorithms painted cleared, then put everything back.
+ *
+ * Dark detection reads getComputedStyle, which sees our own rules: the
+ * shield forces <html> white, pre-inject forces <html>/<body> to #1a1a1a,
+ * photon-inverter forces every background white (or html/body black with
+ * AMOLED) and dom-walker writes inverted inline colours. Renaming the
+ * <style> ids only fooled the guard in isAlreadyDarkTheme(); the rules kept
+ * applying, so detection sampled UltraDark instead of the site.
+ *
+ * Everything happens in one synchronous block, so the page never paints in
+ * the suspended state.
+ */
+function withExtensionStylesSuspended<T>(fn: () => T): T {
+  const disabledSheets: CSSStyleSheet[] = [];
+  document.querySelectorAll<HTMLStyleElement>('style[id^="udr-"]').forEach((tag) => {
+    const sheet = tag.sheet;
+    if (sheet && !sheet.disabled) {
+      sheet.disabled = true;
+      disabledSheets.push(sheet);
+    }
+  });
+  const restorePhoton = suspendPhotonBackgroundFixes();
+  const restoreDomWalker = suspendDomWalkerBackgrounds();
+
+  try {
+    return fn();
+  } finally {
+    restoreDomWalker();
+    restorePhoton();
+    for (const sheet of disabledSheets) sheet.disabled = false;
+  }
+}
+
+/** Dark detection that samples the site, not UltraDark's own styling. */
+function detectSiteIsDark(): boolean {
+  return withExtensionStylesSuspended(() =>
+    isAlreadyDarkTheme({ ignoreExtensionMarkers: true })
+  );
+}
+
+/**
  * DEFERRED DARK RE-CHECK
  *
  * On first page load, dark detection runs at DOMContentLoaded when external
@@ -538,27 +588,8 @@ function scheduleDarkRecheck(): void {
       return;
     }
 
-    // Temporarily hide our own markers so detection doesn't short-circuit
-    const html = document.documentElement;
-    const udrApplied = html.getAttribute("udr-applied");
-    html.removeAttribute("udr-applied");
-
-    // Hide extension style tags from the guard check
-    const udrStyle = document.getElementById("udr-style");
-    const udrPreinject = document.getElementById("udr-preinject");
-    const udrShield = document.getElementById("udr-shield");
-    if (udrStyle) udrStyle.id = "_udr-style-hidden";
-    if (udrPreinject) udrPreinject.id = "_udr-preinject-hidden";
-    if (udrShield) udrShield.id = "_udr-shield-hidden";
-
     console.log("[UltraDark][Recheck] Running post-load dark detection...");
-    const isDarkNow = isAlreadyDarkTheme();
-
-    // Restore markers
-    if (udrApplied) html.setAttribute("udr-applied", udrApplied);
-    if (udrStyle) udrStyle.id = "udr-style";
-    if (udrPreinject) udrPreinject.id = "udr-preinject";
-    if (udrShield) udrShield.id = "udr-shield";
+    const isDarkNow = detectSiteIsDark();
 
     if (isDarkNow) {
       console.log(
@@ -645,15 +676,9 @@ async function tick(): Promise<void> {
 
   if (shouldDetectDark && !applied && !preInjected) {
     console.log("[UltraDark] Running Post-Detection (DOM Ready)...");
-    // Temporarily hide the shield's ID so isAlreadyDarkTheme()'s guard
-    // doesn't abort. The <style> element stays in the DOM — the inversion
-    // filter keeps rendering — only getElementById("udr-shield") returns null.
-    // CSS filters don't affect getComputedStyle readings, so luminance
-    // sampling sees the site's real colours, not the inverted ones.
-    const shield = document.getElementById("udr-shield");
-    if (shield) shield.id = "_udr-shield-detection";
-    const detectedDark = isAlreadyDarkTheme();
-    if (shield) shield.id = "udr-shield";
+    // The shield's `html { background-color: white !important }` would be
+    // sampled as the page's own canvas, so detect with it switched off.
+    const detectedDark = detectSiteIsDark();
 
     if (detectedDark) {
       console.log("[UltraDark] Post-Detection: Dark Theme Found. Switching to Passive Mode.");
