@@ -26,8 +26,12 @@ export async function updateSettings(patch: Partial<Settings>) {
 
 export function originFromUrl(url: string): string {
   try {
-    const u = new URL(url);
-    return `${u.protocol}//${u.hostname}`;
+    // Must match the content script's key (new URL(url).origin). The old
+    // protocol//hostname form dropped the port, so overrides saved for
+    // e.g. http://localhost:3000 were stored as http://localhost and never
+    // applied. Default ports are omitted by .origin, so other keys are
+    // unchanged.
+    return new URL(url).origin;
   } catch {
     return url;
   }

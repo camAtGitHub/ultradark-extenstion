@@ -56,8 +56,18 @@ browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const s = await getSettings();
   s.perSite[origin] ||= {};
   if (info.menuItemId === "udr-toggle-site") {
-    const current = s.perSite[origin].enabled ?? s.enabled;
-    s.perSite[origin].enabled = !current;
+    // Use the same per-site states as the options page: exclude = "Disabled",
+    // enabled: true = "Always on". Writing enabled: false meant "use global
+    // setting" there, so toggling a site off did nothing.
+    const site = s.perSite[origin];
+    const currentlyOn = site.exclude !== true && (site.enabled === true || s.enabled);
+    if (currentlyOn) {
+      site.exclude = true;
+      delete site.enabled;
+    } else {
+      site.exclude = false;
+      site.enabled = true;
+    }
   } else if (info.menuItemId === "udr-exclude-site") {
     s.perSite[origin].exclude = !(s.perSite[origin].exclude ?? false);
   }

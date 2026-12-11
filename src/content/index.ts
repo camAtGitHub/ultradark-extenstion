@@ -80,24 +80,6 @@ function invalidateSettingsCache(): void {
   console.log("[UltraDark Content Script] Initialized");
 })();
 
-async function effectiveSettingsFor(
-  url: string,
-  base: Settings
-): Promise<{ use: Settings; excluded: boolean }> {
-  const origin = new URL(url).origin;
-  const per = base.perSite[origin] || {};
-  const excluded = per.exclude === true || urlExcluded(url, base.excludeRegex);
-
-  const merged: Settings = {
-    ...base,
-    ...(per.override || {}),
-  };
-
-  if (typeof per.enabled === "boolean") merged.enabled = per.enabled;
-
-  return { use: merged, excluded: false };
-}
-
 function applyShield() {
   if (document.getElementById("udr-shield")) {
     console.log("[UltraDark][Shield] Shield already active, skipping");
@@ -663,8 +645,18 @@ async function tick(): Promise<void> {
   const origin = new URL(url).origin;
   const per = s.perSite[origin] || {};
 
-  // Early exit if disabled (avoid unnecessary work)
-  if (!s.enabled || per.exclude === true || urlExcluded(url, s.excludeRegex)) {
+  // Early exit if disabled (avoid unnecessary work).
+  // per.enabled === true is the options page's "Always on" (and the
+  // context-menu toggle): it keeps the site on while the global switch or
+  // the schedule has UltraDark off. It was merged into `use` but never
+  // checked, so it did nothing. (enabled: false means "use global setting";
+  // the options page writes it for that radio, so it must not disable.)
+  const siteAlwaysOn = per.enabled === true;
+  if (
+    (!s.enabled && !siteAlwaysOn) ||
+    per.exclude === true ||
+    urlExcluded(url, s.excludeRegex)
+  ) {
     debugSync("[UltraDark] Skipping: Disabled or Excluded");
     cleanupIfNeeded();
     return;
@@ -676,9 +668,7 @@ async function tick(): Promise<void> {
     ...(per.override || {}),
   };
 
-  if (typeof per.enabled === "boolean") {
-    use.enabled = per.enabled;
-  }
+  use.enabled = true; // reaching here means UltraDark is on for this site
 
   debugSync("[UltraDark] Settings Loaded. Enabled:", use.enabled);
 
