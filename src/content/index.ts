@@ -38,6 +38,14 @@ let darkRecheckScheduled = false;
 let spaObserver: MutationObserver | null = null;
 let passiveActive = false;
 
+// These algorithms inject color-scheme: dark / data-theme="dark" themselves,
+// which dark detection would read as a natively dark site.
+const MODES_WITH_INTERNAL_DARK_DETECTION = new Set<Settings["mode"] | null>([
+  "oklch-cascade",
+  "perceptual-remap",
+  "chroma-semantic",
+]);
+
 /**
  * OPTIMIZATION 10: Eliminate Double Settings Fetch
  *
@@ -603,29 +611,45 @@ function scheduleDarkRecheck(): void {
 
   console.log("[UltraDark][Recheck] Scheduling deferred dark detection re-check...");
 
-  waitForWindowLoad(3000).then(() => {
-    // Guard: if user/SPA navigation already removed styles, skip
-    if (!applied) {
-      console.log("[UltraDark][Recheck] Styles already removed, skipping re-check.");
-      darkRecheckScheduled = false;
-      return;
-    }
+  waitForWindowLoad(3000).then(() => runExclusive(runDarkRecheck));
+}
 
-    console.log("[UltraDark][Recheck] Running post-load dark detection...");
-    const isDarkNow = detectSiteIsDark();
+async function runDarkRecheck(): Promise<void> {
+  darkRecheckScheduled = false;
 
-    if (isDarkNow) {
-      console.log(
-        "[UltraDark][Recheck] ✅ Site IS dark after full load. Switching to Passive Mode."
-      );
-      removeCss();
-      applyPassiveMode();
-    } else {
-      console.log("[UltraDark][Recheck] Site is light after full load. Keeping UltraDark active.");
-    }
+  // Guard: if user/SPA navigation already removed styles, skip
+  if (!applied) {
+    console.log("[UltraDark][Recheck] Styles already removed, skipping re-check.");
+    return;
+  }
 
-    darkRecheckScheduled = false;
-  });
+  // Settings may have changed while we waited for load (ticks are queued
+  // ahead of us): don't undo a "Force on dark sites", skipDarkSites=false or
+  // a switch to a mode that sets color-scheme: dark itself.
+  const s = await getCachedSettings();
+  const per = s.perSite[new URL(location.href).origin] || {};
+  const skipDarkSites = per.override?.skipDarkSites ?? s.skipDarkSites;
+  if (
+    !skipDarkSites ||
+    per.forceDarkMode ||
+    MODES_WITH_INTERNAL_DARK_DETECTION.has(currentMode)
+  ) {
+    console.log("[UltraDark][Recheck] Detection no longer wanted for this mode/site, skipping.");
+    return;
+  }
+
+  console.log("[UltraDark][Recheck] Running post-load dark detection...");
+  const isDarkNow = detectSiteIsDark();
+
+  if (isDarkNow) {
+    console.log(
+      "[UltraDark][Recheck] ✅ Site IS dark after full load. Switching to Passive Mode."
+    );
+    removeCss();
+    applyPassiveMode();
+  } else {
+    console.log("[UltraDark][Recheck] Site is light after full load. Keeping UltraDark active.");
+  }
 }
 
 async function tick(): Promise<void> {
@@ -745,22 +769,36 @@ async function tick(): Promise<void> {
   // would fool isAlreadyDarkTheme() into thinking the site is natively dark.
   // They already handle native dark detection internally via detectFramework()
   // BEFORE injecting anything, with a darkModeActivated early-return path.
-  const modesWithInternalDarkDetection = new Set([
-    "oklch-cascade",
-    "perceptual-remap",
-    "chroma-semantic",
-  ]);
-  if (shouldDetectDark && !modesWithInternalDarkDetection.has(use.mode)) {
+  if (shouldDetectDark && !MODES_WITH_INTERNAL_DARK_DETECTION.has(use.mode)) {
     scheduleDarkRecheck();
   }
 
   if (use.optimizerEnabled) {
-    try {
-      await startOptimizerIfEnabled(use);
-    } catch (error) {
+    // Not awaited: worker start waits for idle time (up to 2s) and must not
+    // hold up the next queued tick.
+    startOptimizerIfEnabled(use).catch((error) => {
       console.error("[UltraDark] Optimizer error:", error);
-    }
+    });
   }
+}
+
+/**
+ * Ticks and the load-time recheck run one at a time.
+ *
+ * tick() awaits storage, DOMContentLoaded and up to 500ms of stylesheet
+ * loading. A settings message (or the scheduler) arriving during those waits
+ * started a second tick in parallel; both then made apply/passive decisions
+ * from stale flags, e.g. one applying an algorithm while the other went
+ * passive, or the recheck stripping styles mid-apply.
+ */
+let jobQueue: Promise<void> = Promise.resolve();
+
+function runExclusive(job: () => Promise<void> | void): Promise<void> {
+  const next = jobQueue
+    .then(job)
+    .catch((error) => console.error("[UltraDark] Tick failed:", error));
+  jobQueue = next;
+  return next;
 }
 
 function cleanupIfNeeded(): void {
@@ -784,7 +822,7 @@ browser.runtime.onMessage.addListener((msg) => {
   if (msg?.type === "udr:settings-updated") {
     console.log("[UltraDark] Settings updated message received");
     invalidateSettingsCache(); // OPTIMIZATION 10: Clear cache on update
-    tick();
+    runExclusive(tick);
   } else if (msg?.type === "udr:debug-mode-changed") {
     updateDebugCache(msg.enabled);
     if (worker) {
@@ -794,6 +832,6 @@ browser.runtime.onMessage.addListener((msg) => {
 });
 
 (async function init() {
-  await tick();
+  await runExclusive(tick);
   startObserverForSpa();
 })();
