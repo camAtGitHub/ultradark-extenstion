@@ -71,6 +71,10 @@ export function isAlreadyDarkTheme(options: DarkDetectionOptions = {}): boolean 
   let skippedTransparent = 0;
   let skippedHidden = 0;
   let rootDarkSignal = false;
+  // True when <html> or <body> paints its own opaque background. The UA
+  // default for both is transparent, so this only happens once the author's
+  // CSS has applied, which is the confidence the weight floor below is after.
+  let rootPaintsBackground = false;
 
   /**
    * BATCHED DARK DETECTION
@@ -127,6 +131,8 @@ export function isAlreadyDarkTheme(options: DarkDetectionOptions = {}): boolean 
 
     if (el === html || el === body) {
       rootDarkSignal = rootDarkSignal || lum < DARK_THRESHOLD;
+      const ownBg = (styleMap.get(el) ?? window.getComputedStyle(el)).backgroundColor;
+      rootPaintsBackground = rootPaintsBackground || !isTransparentFast(ownBg);
     }
 
     if (lum < DARK_THRESHOLD) {
@@ -234,7 +240,12 @@ export function isAlreadyDarkTheme(options: DarkDetectionOptions = {}): boolean 
   // we can't be confident in the result. This handles the case where early
   // detection runs before CSS loads and samples only the shell (white defaults).
   // Return false to let Shield catch it and recheck after CSS loads.
-  if (totalWeight < MIN_SAMPLE_WEIGHT) {
+  //
+  // Each sample weighs at most 3, so a simple page (html/body plus one
+  // wrapper) can never reach the floor and was always classed as light, even
+  // after full load. An opaque html/body background means the author's CSS is
+  // in, so trust the sample then.
+  if (totalWeight < MIN_SAMPLE_WEIGHT && !rootPaintsBackground) {
     console.log(
       `[UltraDark Dark Detection] ⚠️ Low-confidence detection: only ${totalWeight.toFixed(2)} units sampled (need ${MIN_SAMPLE_WEIGHT}+). Deferring to Shield + post-load recheck.`
     );
