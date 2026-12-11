@@ -12,7 +12,7 @@ import {
   removePhotonInverter,
   suspendPhotonBackgroundFixes,
 } from "./algorithms/photon-inverter";
-import { detectFramework } from "../utils/native-dark";
+import { detectFramework, revertNativeDarkActivation } from "../utils/native-dark";
 import { applyChromaSemantic, resetChromaSemantic } from "./algorithms/chroma-semantic";
 import {
   applyDomWalker,
@@ -36,6 +36,7 @@ let currentMode: Settings["mode"] | null = null;
 let shieldActive = false;
 let darkRecheckScheduled = false;
 let spaObserver: MutationObserver | null = null;
+let passiveActive = false;
 
 /**
  * OPTIMIZATION 10: Eliminate Double Settings Fetch
@@ -151,14 +152,23 @@ function removeShield(): void {
   }, 100);
 }
 
-function applyPassiveMode() {
+/**
+ * Passive mode: the site is already dark (natively, or because we switched
+ * its own dark theme on), so UltraDark only softens images/video.
+ * Safe to call repeatedly: every settings tick on a dark site lands here.
+ */
+function applyPassiveMode(): void {
   console.log("[UltraDark] Native dark theme detected. Engaging Passive Mode.");
+
+  // The shield's invert filter must never stay on a page that is already dark.
+  removeShield();
 
   document.documentElement.setAttribute("data-udr-state", "passive");
 
-  const style = document.createElement("style");
-  style.id = "udr-passive-style";
-  style.textContent = `
+  if (!document.getElementById("udr-passive-style")) {
+    const style = document.createElement("style");
+    style.id = "udr-passive-style";
+    style.textContent = `
     html[data-udr-state="passive"] img,
     html[data-udr-state="passive"] video {
       filter: opacity(0.9) !important;
@@ -169,9 +179,26 @@ function applyPassiveMode() {
       filter: opacity(1) !important;
     }
   `;
-  document.head.appendChild(style);
+    (document.head || document.documentElement).appendChild(style);
+  }
+  passiveActive = true;
 
   console.log("[UltraDark] Passive Mode applied");
+}
+
+/**
+ * Leave passive mode: drop its styling and, if UltraDark switched the site's
+ * own dark theme on to get there, put the site's theme back. Called when
+ * UltraDark is disabled/excluded and when a forced or changed setting means
+ * an algorithm is about to be applied instead.
+ */
+function exitPassiveMode(): void {
+  document.getElementById("udr-passive-style")?.remove();
+  document.documentElement.removeAttribute("data-udr-state");
+  if (passiveActive) {
+    revertNativeDarkActivation();
+    passiveActive = false;
+  }
 }
 
 const PRE_INJECT_CSS = `
@@ -344,11 +371,7 @@ function removeCss() {
     removeShield();
   }
 
-  const passiveStyle = document.getElementById("udr-passive-style");
-  if (passiveStyle) {
-    passiveStyle.remove();
-    document.documentElement.removeAttribute("data-udr-state");
-  }
+  exitPassiveMode();
 
   if (document.documentElement) {
     document.documentElement.style.setProperty("background-color", "", "important");
@@ -705,6 +728,10 @@ async function tick(): Promise<void> {
     }
   }
 
+  // A previous tick may have gone passive (e.g. before "Force on dark
+  // sites" was ticked); leave it so the algorithm isn't layered on top of
+  // passive styling or the site's own dark theme.
+  exitPassiveMode();
   ensurePreInjectCss();
   applyCss(use);
 
@@ -737,6 +764,9 @@ async function tick(): Promise<void> {
 }
 
 function cleanupIfNeeded(): void {
+  // Passive mode has no `applied` flag, so it was never cleaned up: switching
+  // UltraDark off left the passive styles and any native-dark activation.
+  exitPassiveMode();
   if (applied) {
     removeCss();
   } else if (preInjected) {
