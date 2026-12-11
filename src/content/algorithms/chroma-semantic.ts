@@ -27,7 +27,11 @@ import { debugSync } from "../../utils/logger";
 import { applyPhotonInverter } from "./photon-inverter";
 import { getSettings, originFromUrl } from "../../utils/storage";
 import { parseRgbFast, getRelativeLuminance, getContrastRatio } from "../../utils/color-utils";
-import { detectFramework, FrameworkInfo, clearActivationAttrs } from "../../utils/native-dark";
+import {
+  detectFramework,
+  FrameworkInfo,
+  revertNativeDarkActivation,
+} from "../../utils/native-dark";
 
 // ============================================================================
 // CONSTANTS & CONFIGURATION
@@ -1291,7 +1295,9 @@ export function resetChromaSemantic(): void {
   stats = null;
   detectedFramework = null;
 
-  clearActivationAttrs();
+  // Put back any theme attribute/class the native-dark activation changed;
+  // clearing the record alone left the site stuck in its dark theme.
+  revertNativeDarkActivation();
   debugSync("[Chroma v2] Reset complete");
 }
 

@@ -1,6 +1,7 @@
 // File: src/utils/dark-detection.ts
 import { debugSync } from "./logger";
 import { parseRgbFast, isTransparentFast, getRelativeLuminance } from "./color-utils";
+import { isDarkOnlyColorScheme } from "./native-dark";
 
 const DARK_THRESHOLD = 0.3;
 const DARK_RATIO_THRESHOLD = 0.4;
@@ -57,7 +58,7 @@ export function isAlreadyDarkTheme(options: DarkDetectionOptions = {}): boolean 
 
   // CHECK 1: The Official Standard
   const colorScheme = window.getComputedStyle(html).colorScheme;
-  if (colorScheme === "dark") {
+  if (isDarkOnlyColorScheme(colorScheme)) {
     console.log('[UltraDark Dark Detection] 🎨 Browser reports "color-scheme: dark". Result: TRUE');
     return true;
   }
@@ -259,7 +260,7 @@ export function isAlreadyDarkTheme(options: DarkDetectionOptions = {}): boolean 
 
   // EARLY RETURN: If browser declares color-scheme dark but we sampled all light,
   // the page's CSS probably hasn't loaded yet. Trust the browser over our sample.
-  if (colorScheme === "dark" && ratio === 0 && totalWeight > 0) {
+  if (isDarkOnlyColorScheme(colorScheme) && ratio === 0 && totalWeight > 0) {
     console.log(
       "[UltraDark Dark Detection] ⚠️ Sampled all light, but browser reports color-scheme:dark. CSS likely not loaded yet. Trusting browser. Result: TRUE"
     );

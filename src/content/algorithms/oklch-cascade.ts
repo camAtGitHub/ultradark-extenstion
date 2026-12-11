@@ -67,8 +67,7 @@ import { parseRgbFast, getRelativeLuminance } from "../../utils/color-utils";
 import {
   detectFramework,
   FrameworkInfo,
-  getActivationAttrs,
-  clearActivationAttrs,
+  revertNativeDarkActivation,
 } from "../../utils/native-dark";
 
 // ============================================================================
@@ -1031,18 +1030,9 @@ export function resetOklchCascade(): void {
   stats = null;
   detectedFramework = null;
 
-  // Revert only the attributes that THIS engine set — tracked by utils/native-dark.ts
+  // Restore exactly what THIS engine changed (the page's own values come back)
   const html = document.documentElement;
-  for (const entry of getActivationAttrs()) {
-    if (entry.startsWith("class:")) {
-      const cls = entry.slice(6);
-      html.classList.remove(cls);
-      document.body?.classList.remove(cls);
-    } else {
-      html.removeAttribute(entry);
-    }
-  }
-  clearActivationAttrs();
+  revertNativeDarkActivation();
 
   html.style.removeProperty("color-scheme");
 

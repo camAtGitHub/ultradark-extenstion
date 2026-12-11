@@ -36,6 +36,7 @@ export const FRAMEWORK_PATTERNS: ReadonlyArray<{
 ];
 
 let activationAttrs: Set<string> | null = null;
+let restoreActivation: (() => void) | null = null;
 
 export function getActivationAttrs(): Set<string> {
   return activationAttrs ?? new Set();
@@ -43,59 +44,99 @@ export function getActivationAttrs(): Set<string> {
 
 export function clearActivationAttrs(): void {
   activationAttrs = null;
+  restoreActivation = null;
+}
+
+/**
+ * Undo a successful activateNativeDark(): put every attribute and class it
+ * touched back to the value the page had before, instead of deleting it
+ * (a site's own data-theme="light" must survive us turning off).
+ */
+export function revertNativeDarkActivation(): void {
+  restoreActivation?.();
+  clearActivationAttrs();
+}
+
+/**
+ * True when a computed `color-scheme` says the page renders dark only.
+ * "light dark" / "dark light" means the page supports both and follows the
+ * user's preference, so it says nothing about how it looks right now.
+ */
+export function isDarkOnlyColorScheme(colorScheme: string): boolean {
+  const tokens = colorScheme.trim().split(/\s+/);
+  return tokens.includes("dark") && !tokens.includes("light");
+}
+
+interface ActivationStrategy {
+  attr?: string;
+  cls?: string;
+  alsoBody?: boolean;
+}
+
+/** Apply one strategy and return a function that restores the prior state. */
+function applyStrategy(strategy: ActivationStrategy): () => void {
+  const html = document.documentElement;
+  const body = document.body;
+
+  if (strategy.attr) {
+    const attr = strategy.attr;
+    const previous = html.getAttribute(attr);
+    html.setAttribute(attr, "dark");
+    return (): void => {
+      if (previous === null) html.removeAttribute(attr);
+      else html.setAttribute(attr, previous);
+    };
+  }
+
+  const cls = strategy.cls as string;
+  const htmlHad = html.classList.contains(cls);
+  const bodyHad = body?.classList.contains(cls) ?? false;
+  html.classList.add(cls);
+  if (strategy.alsoBody) body?.classList.add(cls);
+  return (): void => {
+    if (!htmlHad) html.classList.remove(cls);
+    if (strategy.alsoBody && !bodyHad) body?.classList.remove(cls);
+  };
 }
 
 function activateNativeDark(fwName: string): boolean {
-  const html = document.documentElement;
-  activationAttrs = new Set<string>();
-
-  const strategies: Array<{ attr?: string; cls?: string; apply: () => void }> = [
-    { attr: "data-theme", apply: () => html.setAttribute("data-theme", "dark") },
-    { attr: "data-mode", apply: () => html.setAttribute("data-mode", "dark") },
-    { attr: "data-color-scheme", apply: () => html.setAttribute("data-color-scheme", "dark") },
-    { cls: "dark", apply: () => html.classList.add("dark") },
+  const strategies: ActivationStrategy[] = [
+    { attr: "data-theme" },
+    { attr: "data-mode" },
+    { attr: "data-color-scheme" },
+    { cls: "dark" },
   ];
 
   if (fwName === "bootstrap") {
-    strategies.unshift({
-      attr: "data-bs-theme",
-      apply: () => html.setAttribute("data-bs-theme", "dark"),
-    });
+    strategies.unshift({ attr: "data-bs-theme" });
   }
   if (fwName === "chakra") {
-    strategies.unshift({
-      cls: "chakra-ui-dark",
-      apply: () => {
-        html.classList.add("chakra-ui-dark");
-        document.body?.classList.add("chakra-ui-dark");
-      },
-    });
+    strategies.unshift({ cls: "chakra-ui-dark", alsoBody: true });
   }
 
   for (const strategy of strategies) {
+    let restore: (() => void) | null = null;
     try {
-      strategy.apply();
+      restore = applyStrategy(strategy);
       const bodyBg = getComputedStyle(document.body).backgroundColor;
       const rgb = parseRgbFast(bodyBg);
       if (rgb && getRelativeLuminance(rgb.r, rgb.g, rgb.b) < 0.2) {
-        // Record what this activation set
-        if (strategy.attr) activationAttrs!.add(strategy.attr);
-        if (strategy.cls) activationAttrs!.add(`class:${strategy.cls}`);
+        // Record what this activation set, and how to undo exactly that.
+        activationAttrs = new Set<string>();
+        if (strategy.attr) activationAttrs.add(strategy.attr);
+        if (strategy.cls) activationAttrs.add(`class:${strategy.cls}`);
+        restoreActivation = restore;
         return true;
       }
     } catch {
       /* ignore */
-      /* continue */
     }
+    // This strategy did not darken the page: undo it before trying the next,
+    // so failed attempts never stack up or clobber the site's own values.
+    restore?.();
   }
 
-  // Revert all attempts
-  html.removeAttribute("data-theme");
-  html.removeAttribute("data-mode");
-  html.removeAttribute("data-color-scheme");
-  html.removeAttribute("data-bs-theme");
-  html.classList.remove("dark", "chakra-ui-dark");
-  document.body?.classList.remove("chakra-ui-dark");
+  clearActivationAttrs();
   return false;
 }
 
@@ -117,7 +158,7 @@ export function detectFramework(): FrameworkInfo {
     }
   }
   const cs = getComputedStyle(html).colorScheme;
-  if (cs === "dark" || cs === "dark light") {
+  if (isDarkOnlyColorScheme(cs)) {
     info.hasNativeDarkMode = true;
     info.darkModeActivated = true;
     return info;
