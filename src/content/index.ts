@@ -690,11 +690,19 @@ async function tick(): Promise<void> {
 
   console.log("[UltraDark] Proceeding with Dark Mode Application. Mode:", use.mode);
 
-  const frameworkInfo = detectFramework();
-  if (frameworkInfo.darkModeActivated) {
-    console.log("[UltraDark] Framework native dark activated centrally. Passive mode.");
-    applyPassiveMode();
-    return;
+  // Only hand the page to its own dark theme when the user wants dark-site
+  // detection (skipDarkSites on, no "Force on dark sites") and nothing is
+  // applied yet. Once an algorithm is running, its own `color-scheme: dark`
+  // (oklch-cascade, perceptual-remap) makes detectFramework() report native
+  // dark, which used to drop every slider/settings update into passive mode.
+  if (shouldDetectDark && !applied) {
+    const frameworkInfo = withExtensionStylesSuspended(() => detectFramework());
+    if (frameworkInfo.darkModeActivated) {
+      console.log("[UltraDark] Framework native dark activated centrally. Passive mode.");
+      removeShield();
+      applyPassiveMode();
+      return;
+    }
   }
 
   ensurePreInjectCss();
