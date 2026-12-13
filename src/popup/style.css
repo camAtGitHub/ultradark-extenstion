@@ -215,6 +215,15 @@ body {
     0 6px 14px var(--accent-soft);
 }
 
+/* Soft cyan backlight: engine Auto picked for the current origin */
+.mode-btn.auto-resolved:not(.active) {
+  background: rgba(34, 211, 238, 0.22);
+  color: #a5f3fc;
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, 0.4),
+    0 0 12px rgba(34, 211, 238, 0.15);
+}
+
 .mode-btn:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

@@ -1,21 +1,91 @@
 // src/popup/index.ts
-import type { Mode, Settings } from "../types/settings";
+import type { ConcreteMode, Mode, Settings } from "../types/settings";
 import { getSettings, setSettings } from "../utils/storage";
 import { DEFAULTS, normalizeMode } from "../utils/defaults";
+import { lookupSiteOverride } from "../utils/site-override";
+import { isConcreteMode } from "../utils/theme-score";
 
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement;
 const $$ = (sel: string) => document.querySelectorAll(sel);
 
+/** Active tab URL for resolving per-origin autoWinner (http/https only). */
+let activeTabUrl: string | null = null;
+
+const MODE_BASE_TITLES: Record<string, string> = {
+  "photon-inverter": "Fast — CSS double-flip failsafe",
+  "dom-walker": "Quality — HSL lightness transform",
+  "chroma-semantic": "Smart — semantic / CSS-variable remap",
+  auto: "Auto — score engines and cache winner per site",
+};
+
+const MODE_SHORT: Record<ConcreteMode, string> = {
+  "photon-inverter": "Photon Inverter",
+  "dom-walker": "DOM Walker",
+  "chroma-semantic": "Chroma Semantic",
+};
+
 async function captureActiveTabUrl(): Promise<void> {
-  // Warm tab query so the popup is ready if needed; per-site edits use sites.html.
+  // Capture active tab so we can soft-highlight Auto's cached engine for this origin.
   try {
-    await browser.tabs.query({
+    const [tab] = await browser.tabs.query({
       active: true,
       currentWindow: true,
     });
+    const url = tab?.url;
+    if (url && (url.startsWith("http://") || url.startsWith("https://"))) {
+      activeTabUrl = url;
+    } else {
+      activeTabUrl = null;
+    }
   } catch {
-    // ignore
+    activeTabUrl = null;
   }
+}
+
+/**
+ * When global mode is Auto, return the concrete engine cached for the active tab.
+ * Cleared once the user picks an explicit algorithm (selectedMode !== "auto").
+ */
+function autoWinnerForActiveTab(st: Settings): ConcreteMode | null {
+  if (st.mode !== "auto" || !activeTabUrl) {
+    return null;
+  }
+  try {
+    const looked = lookupSiteOverride(st.perSite, activeTabUrl);
+    return isConcreteMode(looked.per.autoWinner) ? looked.per.autoWinner : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Apply selection + optional translucent "auto-resolved" backlight on the
+ * engine Auto actually used for the current origin.
+ */
+function applyModeButtonStates(
+  modeButtons: NodeListOf<Element>,
+  selectedMode: Mode,
+  autoWinner: ConcreteMode | null
+): void {
+  modeButtons.forEach((btn) => {
+    const el = btn as HTMLElement;
+    const mode = el.dataset.mode || "";
+    const isActive = mode === selectedMode;
+    const isResolved =
+      selectedMode === "auto" && autoWinner !== null && mode === autoWinner;
+
+    el.classList.toggle("active", isActive);
+    el.classList.toggle("auto-resolved", isResolved);
+
+    const base = MODE_BASE_TITLES[mode] || "";
+    if (mode === "auto" && selectedMode === "auto" && autoWinner) {
+      el.title = `Auto — using ${MODE_SHORT[autoWinner]} for this site`;
+    } else if (isResolved) {
+      el.title = `Selected by Auto for this site — ${base}`;
+    } else {
+      el.title = base;
+    }
+  });
 }
 
 /**
@@ -79,15 +149,8 @@ async function init(): Promise<void> {
       subtitle.textContent = "Dark mode controller";
     }
 
-    // Update mode buttons
-    modeButtons.forEach((btn) => {
-      const mode = (btn as HTMLElement).dataset.mode;
-      if (mode === st.mode) {
-        btn.classList.add("active");
-      } else {
-        btn.classList.remove("active");
-      }
-    });
+    // Update mode buttons: solid cyan on selection; translucent cyan on Auto's winner
+    applyModeButtonStates(modeButtons, st.mode, autoWinnerForActiveTab(st));
 
     brightness.value = String(st.brightness);
     contrast.value = String(st.contrast);

@@ -125,6 +125,47 @@ function modeLabel(mode: Mode, autoWinner?: string): string {
   }
 }
 
+const MODE_BASE_TITLES: Record<string, string> = {
+  "photon-inverter": "Fast — CSS double-flip failsafe",
+  "dom-walker": "Quality — HSL lightness transform",
+  "chroma-semantic": "Smart — semantic / CSS-variable remap",
+  auto: "Auto — score engines and cache winner per site",
+};
+
+/**
+ * Solid cyan on the selected mode; translucent cyan on Auto's cached winner
+ * (only while Auto remains selected — disappears if the user picks an engine).
+ */
+function applyModeButtonStates(selectedMode: Mode, autoWinner?: string): void {
+  const winner =
+    selectedMode === "auto" &&
+    (autoWinner === "photon-inverter" ||
+      autoWinner === "dom-walker" ||
+      autoWinner === "chroma-semantic")
+      ? autoWinner
+      : null;
+  const short = concreteModeShort(winner || undefined);
+
+  $$(".mode-btn").forEach((btn) => {
+    const el = btn as HTMLElement;
+    const mode = el.dataset.mode || "";
+    const isActive = mode === selectedMode;
+    const isResolved = winner !== null && mode === winner;
+
+    el.classList.toggle("active", isActive);
+    el.classList.toggle("auto-resolved", isResolved);
+
+    const base = MODE_BASE_TITLES[mode] || "";
+    if (mode === "auto" && selectedMode === "auto" && short) {
+      el.title = `Auto — using ${short} for this site`;
+    } else if (isResolved) {
+      el.title = `Selected by Auto for this site — ${base}`;
+    } else {
+      el.title = base;
+    }
+  });
+}
+
 function activationFromOverride(ov: SiteOverride): UiActivation {
   return resolveActivation(ov);
 }
@@ -489,14 +530,7 @@ function selectSiteNow(domain: string): void {
   $("#detailDomain").textContent = displayHost(site.domain);
   $("#detailDomain").dataset.origin = site.domain;
 
-  $$(".mode-btn").forEach((btn) => {
-    const btnEl = btn as HTMLElement;
-    if (btnEl.dataset.mode === site.settings.mode) {
-      btnEl.classList.add("active");
-    } else {
-      btnEl.classList.remove("active");
-    }
-  });
+  applyModeButtonStates(site.settings.mode, site.autoWinner);
 
   const activationRadios = document.querySelectorAll(
     'input[name="siteActivation"]'
@@ -838,8 +872,10 @@ function setupEventListeners(): void {
 
   $$(".mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      $$(".mode-btn").forEach((b) => b.classList.remove("active"));
-      (btn as HTMLElement).classList.add("active");
+      const mode: Mode = normalizeMode((btn as HTMLElement).dataset.mode);
+      // Keep soft backlight only while Auto stays selected; explicit pick clears it.
+      const site = allSites.find((s) => s.domain === selectedDomain);
+      applyModeButtonStates(mode, site?.autoWinner);
       scheduleAutoSaveSelectedSite();
     });
   });
